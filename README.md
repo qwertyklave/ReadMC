@@ -26,10 +26,17 @@ Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı mode
 
 ReadMC Google Play'de değil, doğrudan **GitHub Releases** üzerinden imzalı APK olarak dağıtılır:
 
-1. Sağdaki **[Releases](https://github.com/qwertyklave/ReadMC/releases)** bölümüne (veya [v1.0.1 Sürüm Sayfasına](https://github.com/qwertyklave/ReadMC/releases/tag/v1.0.1)) tıklayın.
-2. **Assets** altındaki **`ReadMC-v1.0.1-release.apk`** dosyasına dokunup telefonunuza indirin.
-3. İndirilen `.apk` dosyasına dokunun. Android ilk kez GitHub/tarayıcı üzerinden kurulum yaparken *"Bu kaynaktan bilinmeyen uygulamalara izin ver"* uyarısı gösterirse yalnızca bu kurulum için izin verip **Yükle**'ye basın.
+1. Her zaman **en güncel sürümü** indirmek için **[Son Sürüm (Latest Release)](https://github.com/qwertyklave/ReadMC/releases/latest)** sayfasına tıklayın (eski sürümler de sürüm geçmişi olarak [Releases](https://github.com/qwertyklave/ReadMC/releases) altında durur).
+2. **Assets** altındaki **`ReadMC-v1.0.1-release.apk`** (veya en yeni sürüm APK) dosyasına dokunup telefonunuza indirin.
+3. İndirilen `.apk` dosyasına dokunun. Android ilk kez GitHub/tarayıcı üzerinden kurulum yaparken *"Bu kaynaktan bilinmeyen uygulamalara izin ver"* uyarısı gösterirse izin verip **Yükle**'ye basın.
 4. *(İsteğe bağlı)* Yeni bir sürüm çıktığında eski uygulamayı **silmeden** doğrudan yeni APK'yı üstüne kurun — tüm klasörleriniz, sıralamalarınız ve kaldığınız yerler korunur.
+
+### Samsung "Otomatik Engelleyici" ve Google Play Protect Uyarıları
+
+Uygulama Google Play dışından (GitHub Releases üzerinden) indirildiği için Samsung ve Android cihazlarda şu iki sistem uyarısı görülebilir:
+
+- **Samsung Otomatik Engelleyici (Auto Blocker):** Samsung One UI, Play Store ve Galaxy Store dışındaki tüm APK kurulumlarını varsayılan olarak engeller. Bu, uygulamanın içinden aşılabilen bir şey değildir; telefonun kendi güvenlik ayarıdır. Kurulum için telefonunuzda **Ayarlar → Güvenlik ve gizlilik → Otomatik Engelleyici** seçeneğini geçici olarak kapatıp APK'yı kurabilir, kurulum bitince tekrar açabilirsiniz.
+- **Google Play Protect ("Uygulamayı tarayayım mı?" / "Tanınmayan geliştirici"):** Play Store dışı imzalı bir uygulama ilk kez kurulurken Google Play Protect tarama önerebilir. **"Tara"** (veya *"Ayrıntılar → Yine de yükle"*) seçeneğine basarak güvenle kurabilirsiniz. İndirdiğiniz APK'yı kurmadan önce `aapt2 dump permissions` ve `apksigner verify` komutlarıyla kendiniz de doğrulayabilirsiniz.
 
 ---
 
