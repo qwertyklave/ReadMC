@@ -76,7 +76,16 @@ android {
                 "proguard-rules.pro"
             )
             signingConfig = signingConfigs.findByName("release")
-                ?: throw GradleException("Release signing configuration missing! Check ~/.readmc-keystore/keystore.properties or READMC_KEYSTORE_* env vars.")
+        }
+    }
+
+    gradle.taskGraph.whenReady {
+        val buildingReleasePackage = allTasks.any {
+            it.name.equals("packageRelease", ignoreCase = true) ||
+                it.name.equals("bundleRelease", ignoreCase = true)
+        }
+        if (buildingReleasePackage && releaseKeystoreProps == null) {
+            throw GradleException("Release signing configuration missing! Check ~/.readmc-keystore/keystore.properties or READMC_KEYSTORE_* env vars.")
         }
     }
 
