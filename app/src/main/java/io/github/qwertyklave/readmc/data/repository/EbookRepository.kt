@@ -1,5 +1,6 @@
 package io.github.qwertyklave.readmc.data.repository
 
+import android.content.Context
 import android.net.Uri
 import io.github.qwertyklave.readmc.core.security.PersistableUriManager
 import io.github.qwertyklave.readmc.core.security.SafeFileImporter
@@ -10,6 +11,8 @@ import io.github.qwertyklave.readmc.data.db.entity.EbookFormat
 import io.github.qwertyklave.readmc.data.db.entity.FileSourceType
 import io.github.qwertyklave.readmc.data.media.LocalCoverCache
 import io.github.qwertyklave.readmc.data.preferences.ImportMode
+import io.github.qwertyklave.readmc.reader.epub.EpubSecurityParser
+import io.github.qwertyklave.readmc.reader.pdf.SafePdfReader
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +22,7 @@ import kotlinx.coroutines.withContext
  * Repository for independent e-book library (EPUB, PDF, TXT).
  */
 class EbookRepository(
+    private val context: Context,
     private val ebookDao: EbookDao,
     private val uriManager: PersistableUriManager,
     private val fileImporter: SafeFileImporter,
@@ -84,18 +88,49 @@ class EbookRepository(
                 fileSize = meta.sizeBytes.coerceAtLeast(0L)
             }
 
-            val title = stripExtension(safeName).take(160)
+            var title = stripExtension(safeName).take(160)
+            var author: String? = null
+            var totalUnits = 1
+            var coverKey: String? = null
+
+            when (format) {
+                EbookFormat.EPUB -> {
+                    try {
+                        val parsed = EpubSecurityParser.parseFromUri(context, resolvedUri)
+                        parsed.title?.takeIf { it.isNotBlank() }?.let { title = it.take(160) }
+                        author = parsed.author?.takeIf { it.isNotBlank() }?.take(120)
+                        totalUnits = parsed.spinePaths.size.coerceAtLeast(1)
+                        coverKey = coverCache.saveDownsampledCover(parsed.coverBytes)
+                    } catch (_: Exception) {
+                        // Reader will report exact parse error if corrupted
+                    }
+                }
+                EbookFormat.PDF -> {
+                    try {
+                        SafePdfReader.open(context, resolvedUri).use { pdf ->
+                            totalUnits = pdf.pageCount.coerceAtLeast(1)
+                            val firstPage = pdf.renderPage(0, 420)
+                            if (firstPage != null) {
+                                coverKey = coverCache.saveDownsampledBitmap(firstPage)
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
             ebookDao.insertEbook(
                 EbookEntity(
                     uuid = UUID.randomUUID().toString(),
                     title = title,
-                    author = null,
+                    author = author,
                     format = format,
                     sourceType = sourceType,
                     sourceUri = resolvedUri,
                     displayFileName = safeName,
                     fileSizeBytes = fileSize,
-                    totalPagesOrChapters = 1,
+                    totalPagesOrChapters = totalUnits,
+                    coverCacheKey = coverKey,
                     addedAt = System.currentTimeMillis()
                 )
             )
@@ -103,6 +138,54 @@ class EbookRepository(
         }
 
         added to warnings
+    }
+
+    /**
+     * Backfills missing covers/metadata for already-imported e-books (e.g., upgraded from v1.0.0)
+     * without disturbing any reading progress or user data.
+     */
+    suspend fun backfillMissingCovers() = withContext(Dispatchers.IO) {
+        val books = ebookDao.getAllEbooks()
+        for (book in books) {
+            if (book.coverCacheKey != null || book.isMissingFile) continue
+            if (!uriManager.isUriAccessible(book.sourceUri)) continue
+            when (book.format) {
+                EbookFormat.EPUB -> {
+                    try {
+                        val parsed = EpubSecurityParser.parseFromUri(context, book.sourceUri)
+                        val key = coverCache.saveDownsampledCover(parsed.coverBytes)
+                        if (key != null || parsed.spinePaths.size != book.totalPagesOrChapters) {
+                            ebookDao.updateEbook(
+                                book.copy(
+                                    title = parsed.title?.takeIf { it.isNotBlank() }?.take(160) ?: book.title,
+                                    author = parsed.author?.takeIf { it.isNotBlank() }?.take(120) ?: book.author,
+                                    totalPagesOrChapters = parsed.spinePaths.size.coerceAtLeast(book.totalPagesOrChapters),
+                                    coverCacheKey = key
+                                )
+                            )
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                EbookFormat.PDF -> {
+                    try {
+                        SafePdfReader.open(context, book.sourceUri).use { pdf ->
+                            val firstPage = pdf.renderPage(0, 420)
+                            val key = firstPage?.let { coverCache.saveDownsampledBitmap(it) }
+                            if (key != null || pdf.pageCount != book.totalPagesOrChapters) {
+                                ebookDao.updateEbook(
+                                    book.copy(
+                                        totalPagesOrChapters = pdf.pageCount.coerceAtLeast(book.totalPagesOrChapters),
+                                        coverCacheKey = key
+                                    )
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
     }
 
     suspend fun saveReadingProgress(

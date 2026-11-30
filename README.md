@@ -26,8 +26,8 @@ Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı mode
 
 ReadMC Google Play'de değil, doğrudan **GitHub Releases** üzerinden imzalı APK olarak dağıtılır:
 
-1. Sağdaki **[Releases](https://github.com/qwertyklave/ReadMC/releases)** bölümüne (veya [v1.0.0 Sürüm Sayfasına](https://github.com/qwertyklave/ReadMC/releases/tag/v1.0.0)) tıklayın.
-2. **Assets** altındaki **`ReadMC-v1.0.0-release.apk`** dosyasına dokunup telefonunuza indirin.
+1. Sağdaki **[Releases](https://github.com/qwertyklave/ReadMC/releases)** bölümüne (veya [v1.0.1 Sürüm Sayfasına](https://github.com/qwertyklave/ReadMC/releases/tag/v1.0.1)) tıklayın.
+2. **Assets** altındaki **`ReadMC-v1.0.1-release.apk`** dosyasına dokunup telefonunuza indirin.
 3. İndirilen `.apk` dosyasına dokunun. Android ilk kez GitHub/tarayıcı üzerinden kurulum yaparken *"Bu kaynaktan bilinmeyen uygulamalara izin ver"* uyarısı gösterirse yalnızca bu kurulum için izin verip **Yükle**'ye basın.
 4. *(İsteğe bağlı)* Yeni bir sürüm çıktığında eski uygulamayı **silmeden** doğrudan yeni APK'yı üstüne kurun — tüm klasörleriniz, sıralamalarınız ve kaldığınız yerler korunur.
 
@@ -94,16 +94,16 @@ Ek olarak, `androidx.core` tarafından Android 8–12 (API 26–32) cihazlarda u
 
 ## Kurulum ve APK Doğrulama
 
-[GitHub Releases](https://github.com/qwertyklave/ReadMC/releases) sayfasından `ReadMC-v1.0.0-release.apk` dosyasını indirip kurmadan önce izinlerini, dosya bütünlüğünü ve imzasını doğrulayabilirsiniz:
+[GitHub Releases](https://github.com/qwertyklave/ReadMC/releases) sayfasından `ReadMC-v1.0.1-release.apk` dosyasını indirip kurmadan önce izinlerini, dosya bütünlüğünü ve imzasını doğrulayabilirsiniz:
 
 ### İzin Kontrolü
 ```bash
-aapt2 dump permissions ReadMC-v1.0.0-release.apk
+aapt2 dump permissions ReadMC-v1.0.1-release.apk
 ```
 
 ### İmza Doğrulama
 ```bash
-apksigner verify --verbose --print-certs ReadMC-v1.0.0-release.apk
+apksigner verify --verbose --print-certs ReadMC-v1.0.1-release.apk
 ```
 
 Resmî ReadMC release imzası **SHA-256** sertifika parmak izi:
@@ -111,9 +111,9 @@ Resmî ReadMC release imzası **SHA-256** sertifika parmak izi:
 C0:99:FB:53:C7:25:41:00:D0:98:88:A9:E9:91:A0:33:7E:2E:52:DE:79:8D:8C:DB:E4:3F:81:5B:4A:DD:47:12
 ```
 
-`ReadMC-v1.0.0-release.apk` dosya **SHA-256** özeti:
+`ReadMC-v1.0.1-release.apk` dosya **SHA-256** özeti:
 ```text
-FF1509F80C4BDD542C199503D00456031E37194B93A8E5BCCCEA45CBD736A1ED
+463866430D627F458F0BBDEFC6FB40B63ED2487B14C4E882BD642882672B1084
 ```
 
 ---

@@ -42,6 +42,12 @@ class EbooksViewModel(
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            ebookRepository.backfillMissingCovers()
+        }
+    }
+
     val userPreferences: StateFlow<UserPreferences> = preferencesRepository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 

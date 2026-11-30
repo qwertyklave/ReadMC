@@ -9,18 +9,22 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.net.URI
+import java.io.StringReader
+import java.net.URLDecoder
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Document
 import org.w3c.dom.Element
+import org.xml.sax.EntityResolver
+import org.xml.sax.InputSource
 
 /**
- * Security-hardened EPUB (ZIP) parser.
+ * Security-hardened EPUB (ZIP) parser compatible with both Android ART Harmony XML
+ * and desktop JVM XML parsers.
  * Protects against:
  * - Zip-slip (rejects `..`, `\`, leading `/`, null bytes, canonical escapes)
  * - Zip-bomb (counts ACTUAL decompressed bytes; enforces entry count, single entry, and total caps)
- * - XXE / DTD entity expansion (disables DOCTYPE and external entities in XML parser)
+ * - XXE / DTD entity expansion (rejects `<!ENTITY`, blocks external DTD loading)
  * - Corrupted/oversized archives (typed [EpubSecurityException] without crashing)
  */
 object EpubSecurityParser {
@@ -111,10 +115,10 @@ object EpubSecurityParser {
             throw EpubSecurityException("EPUB arşivi boş veya geçerli bir ZIP değil.")
         }
 
-        val containerBytes = entries["META-INF/container.xml"]
+        val containerBytes = findEntryBytes(entries, "META-INF/container.xml")
             ?: throw EpubSecurityException("EPUB container.xml bulunamadı.")
         val opfPath = parseContainerOpfPath(containerBytes)
-        val opfBytes = entries[opfPath]
+        val opfBytes = findEntryBytes(entries, opfPath)
             ?: throw EpubSecurityException("EPUB OPF paketi bulunamadı.")
 
         return parseOpfPackage(opfPath, opfBytes, entries)
@@ -149,18 +153,88 @@ object EpubSecurityParser {
         return joined
     }
 
+    /**
+     * Resolves an internal relative EPUB href safely within the EPUB root,
+     * allowing valid `../` traversal inside the archive while blocking escapes above root.
+     */
+    fun resolveRelativePath(baseDir: String, relativeHref: String): String {
+        val withoutFragment = relativeHref.substringBefore('#').substringBefore('?')
+        val decoded = try {
+            URLDecoder.decode(withoutFragment, "UTF-8")
+        } catch (_: Exception) {
+            withoutFragment
+        }
+        if (decoded.contains('\u0000') || decoded.contains('\\') || decoded.startsWith("/")) {
+            throw EpubSecurityException("Güvenlik ihlali: geçersiz göreceli arşiv yolu.")
+        }
+        val stack = ArrayDeque<String>()
+        if (baseDir.isNotBlank()) {
+            baseDir.split('/').filter { it.isNotEmpty() && it != "." }.forEach { stack.addLast(it) }
+        }
+        for (seg in decoded.split('/')) {
+            when {
+                seg.isEmpty() || seg == "." -> Unit
+                seg == ".." -> {
+                    if (stack.isEmpty()) {
+                        throw EpubSecurityException("Güvenlik ihlali: arşiv kökü dışına çıkış engellendi.")
+                    }
+                    stack.removeLast()
+                }
+                else -> stack.addLast(seg)
+            }
+        }
+        if (stack.isEmpty()) {
+            throw EpubSecurityException("Boş göreceli arşiv yolu.")
+        }
+        return stack.joinToString("/")
+    }
+
+    fun findEntryBytes(entries: Map<String, ByteArray>, path: String): ByteArray? {
+        entries[path]?.let { return it }
+        val decoded = try {
+            URLDecoder.decode(path, "UTF-8")
+        } catch (_: Exception) {
+            path
+        }
+        entries[decoded]?.let { return it }
+        return entries.entries.firstOrNull { it.key.equals(decoded, ignoreCase = true) }?.value
+    }
+
+    private fun resolveEntryKey(entries: Map<String, ByteArray>, path: String): String? {
+        if (entries.containsKey(path)) return path
+        val decoded = try {
+            URLDecoder.decode(path, "UTF-8")
+        } catch (_: Exception) {
+            path
+        }
+        if (entries.containsKey(decoded)) return decoded
+        return entries.keys.firstOrNull { it.equals(decoded, ignoreCase = true) }
+    }
+
     fun parseXmlSecurely(bytes: ByteArray): Document {
+        val rawText = String(bytes, Charsets.UTF_8)
+        // Reject any entity declarations (XXE / Billion Laughs) on raw text across all XML engines.
+        if (ENTITY_DECL_REGEX.containsMatchIn(rawText)) {
+            throw EpubSecurityException("XML güvenlik ihlali: harici/dahili ENTITY bildirimi engellendi.")
+        }
+        // Strip benign EPUB 2 DOCTYPE (e.g. <!DOCTYPE ncx PUBLIC ...>) so Android/Xerces never fetches external DTDs.
+        val sanitizedText = DOCTYPE_REGEX.replace(rawText, "")
+
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
-            isXIncludeAware = false
-            isExpandEntityReferences = false
+            try { isXIncludeAware = false } catch (_: Throwable) {}
+            try { isExpandEntityReferences = false } catch (_: Throwable) {}
             trySetFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             trySetFeature("http://xml.org/sax/features/external-general-entities", false)
             trySetFeature("http://xml.org/sax/features/external-parameter-entities", false)
             trySetFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
         }
         return try {
-            factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+            val builder = factory.newDocumentBuilder()
+            builder.setEntityResolver(EntityResolver { _, _ -> InputSource(StringReader("")) })
+            builder.parse(ByteArrayInputStream(sanitizedText.toByteArray(Charsets.UTF_8)))
+        } catch (e: EpubSecurityException) {
+            throw e
         } catch (e: Exception) {
             throw EpubSecurityException("XML ayrıştırma güvenlik/biçim hatası.", e)
         }
@@ -169,19 +243,21 @@ object EpubSecurityParser {
     private fun DocumentBuilderFactory.trySetFeature(name: String, value: Boolean) {
         try {
             setFeature(name, value)
-        } catch (_: Exception) {
-            // Android's Expat/DOM parser supports disallow-doctype-decl; ignore unsupported optional flags
+        } catch (_: Throwable) {
+            // Android's Harmony parser throws UnsupportedOperationException / ParserConfigurationException
         }
     }
 
     private fun parseContainerOpfPath(containerBytes: ByteArray): String {
         val doc = parseXmlSecurely(containerBytes)
-        val rootfiles = doc.getElementsByTagName("rootfile")
+        val rootfiles = doc.getElementsByTagName("*")
         for (i in 0 until rootfiles.length) {
             val el = rootfiles.item(i) as? Element ?: continue
-            val fullPath = el.getAttribute("full-path")
-            if (fullPath.isNotBlank()) {
-                return normalizeAndValidateZipPath(fullPath)
+            if ((el.localName ?: el.tagName) == "rootfile") {
+                val fullPath = el.getAttribute("full-path")
+                if (fullPath.isNotBlank()) {
+                    return resolveRelativePath("", fullPath)
+                }
             }
         }
         throw EpubSecurityException("OPF full-path tanımı bulunamadı.")
@@ -199,23 +275,24 @@ object EpubSecurityParser {
         val author = findFirstTextByLocalName(doc, "creator")
 
         val manifestById = HashMap<String, ManifestItem>()
-        var coverIdFromMeta: String? = null
+        var coverMetaContent: String? = null
         var navHref: String? = null
         var ncxHref: String? = null
 
-        val metaNodes = doc.getElementsByTagName("*")
-        for (i in 0 until metaNodes.length) {
-            val el = metaNodes.item(i) as? Element ?: continue
+        val allNodes = doc.getElementsByTagName("*")
+        for (i in 0 until allNodes.length) {
+            val el = allNodes.item(i) as? Element ?: continue
             val local = el.localName ?: el.tagName
-            if (local == "meta" && el.getAttribute("name") == "cover") {
-                coverIdFromMeta = el.getAttribute("content").takeIf { it.isNotBlank() }
+            if (local == "meta" && el.getAttribute("name").equals("cover", ignoreCase = true)) {
+                coverMetaContent = el.getAttribute("content").trim().takeIf { it.isNotEmpty() }
             }
         }
 
-        val itemNodes = doc.getElementsByTagName("*")
         var coverHref: String? = null
-        for (i in 0 until itemNodes.length) {
-            val el = itemNodes.item(i) as? Element ?: continue
+        val imageItems = mutableListOf<ManifestItem>()
+
+        for (i in 0 until allNodes.length) {
+            val el = allNodes.item(i) as? Element ?: continue
             val local = el.localName ?: el.tagName
             if (local == "item") {
                 val id = el.getAttribute("id")
@@ -223,36 +300,50 @@ object EpubSecurityParser {
                 val mediaType = el.getAttribute("media-type")
                 val props = el.getAttribute("properties")
                 if (id.isNotBlank() && href.isNotBlank()) {
-                    val resolvedHref = resolveRelativePath(opfDir, href)
-                    manifestById[id] = ManifestItem(id, resolvedHref, mediaType, props)
-                    if (props.split(' ').contains("cover-image") || id == coverIdFromMeta) {
-                        coverHref = resolvedHref
+                    val resolvedHref = try {
+                        resolveRelativePath(opfDir, href)
+                    } catch (_: EpubSecurityException) {
+                        continue
                     }
-                    if (props.split(' ').contains("nav")) {
-                        navHref = resolvedHref
+                    val canonicalEntry = resolveEntryKey(entries, resolvedHref) ?: resolvedHref
+                    val item = ManifestItem(id, canonicalEntry, mediaType, props)
+                    manifestById[id] = item
+                    if (mediaType.startsWith("image/", ignoreCase = true)) {
+                        imageItems.add(item)
                     }
-                    if (mediaType == "application/x-dtbncx+xml") {
-                        ncxHref = resolvedHref
+                    if (props.split(' ').any { it.equals("cover-image", ignoreCase = true) }) {
+                        coverHref = canonicalEntry
+                    }
+                    if (coverHref == null && coverMetaContent != null &&
+                        (id == coverMetaContent || canonicalEntry.equals(coverMetaContent, ignoreCase = true)) &&
+                        mediaType.startsWith("image/", ignoreCase = true)
+                    ) {
+                        coverHref = canonicalEntry
+                    }
+                    if (props.split(' ').any { it.equals("nav", ignoreCase = true) }) {
+                        navHref = canonicalEntry
+                    }
+                    if (mediaType.equals("application/x-dtbncx+xml", ignoreCase = true)) {
+                        ncxHref = canonicalEntry
                     }
                 }
             }
         }
 
         val spinePaths = mutableListOf<String>()
-        for (i in 0 until itemNodes.length) {
-            val el = itemNodes.item(i) as? Element ?: continue
+        for (i in 0 until allNodes.length) {
+            val el = allNodes.item(i) as? Element ?: continue
             val local = el.localName ?: el.tagName
             if (local == "itemref") {
                 val idref = el.getAttribute("idref")
                 val item = manifestById[idref]
-                if (item != null && entries.containsKey(item.path)) {
+                if (item != null && findEntryBytes(entries, item.path) != null) {
                     spinePaths.add(item.path)
                 }
             }
         }
 
         if (spinePaths.isEmpty()) {
-            // Fallback to sorted XHTML/HTML entries
             spinePaths.addAll(
                 entries.keys.filter { it.endsWith(".xhtml", true) || it.endsWith(".html", true) }.sorted()
             )
@@ -262,6 +353,19 @@ object EpubSecurityParser {
             throw EpubSecurityException("EPUB içinde okunabilir bölüm bulunamadı.")
         }
 
+        // Cover fallback 3: image item whose id or path contains "cover"
+        if (coverHref == null) {
+            coverHref = imageItems.firstOrNull {
+                it.id.contains("cover", ignoreCase = true) ||
+                    it.path.substringAfterLast('/').contains("cover", ignoreCase = true)
+            }?.path
+        }
+
+        // Cover fallback 4: first <img> or <image> inside the first spine chapter
+        if (coverHref == null && spinePaths.isNotEmpty()) {
+            coverHref = extractFirstImageHrefFromChapter(spinePaths.first(), entries)
+        }
+
         val toc = extractToc(
             spinePaths = spinePaths,
             navHref = navHref,
@@ -269,7 +373,7 @@ object EpubSecurityParser {
             entries = entries
         )
 
-        val coverBytes = coverHref?.let { entries[it] }
+        val coverBytes = coverHref?.let { findEntryBytes(entries, it) }
 
         return ParsedEbook(
             title = title,
@@ -281,6 +385,29 @@ object EpubSecurityParser {
         )
     }
 
+    private fun extractFirstImageHrefFromChapter(
+        chapterPath: String,
+        entries: Map<String, ByteArray>
+    ): String? {
+        val raw = findEntryBytes(entries, chapterPath)?.let { String(it, Charsets.UTF_8) } ?: return null
+        val chapterDir = chapterPath.substringBeforeLast('/', "")
+        val matches = IMAGE_ATTR_REGEX.findAll(raw)
+        for (m in matches) {
+            val href = m.groupValues[1].trim()
+            if (href.isEmpty() || href.startsWith("data:", ignoreCase = true) || href.startsWith("http", ignoreCase = true)) {
+                continue
+            }
+            val resolved = try {
+                resolveRelativePath(chapterDir, href)
+            } catch (_: Exception) {
+                continue
+            }
+            val matchedKey = resolveEntryKey(entries, resolved)
+            if (matchedKey != null) return matchedKey
+        }
+        return null
+    }
+
     private fun extractToc(
         spinePaths: List<String>,
         navHref: String?,
@@ -288,49 +415,54 @@ object EpubSecurityParser {
         entries: Map<String, ByteArray>
     ): List<TocItem> {
         val result = mutableListOf<TocItem>()
-        if (ncxHref != null && entries.containsKey(ncxHref)) {
-            val ncxDir = ncxHref.substringBeforeLast('/', "")
-            try {
-                val doc = parseXmlSecurely(entries[ncxHref]!!)
-                val navPoints = doc.getElementsByTagName("*")
-                for (i in 0 until navPoints.length) {
-                    val el = navPoints.item(i) as? Element ?: continue
-                    if ((el.localName ?: el.tagName) == "navPoint") {
-                        val label = findFirstChildText(el, "text")
-                        val src = findFirstChildAttr(el, "content", "src")
-                        if (!label.isNullOrBlank() && !src.isNullOrBlank()) {
-                            val cleanSrc = src.substringBefore('#')
-                            val resolved = resolveRelativePath(ncxDir, cleanSrc)
-                            val chIdx = spinePaths.indexOf(resolved)
-                            if (chIdx >= 0) {
-                                result.add(TocItem(label.trim(), chIdx))
+        if (ncxHref != null) {
+            val ncxBytes = findEntryBytes(entries, ncxHref)
+            if (ncxBytes != null) {
+                val ncxDir = ncxHref.substringBeforeLast('/', "")
+                try {
+                    val doc = parseXmlSecurely(ncxBytes)
+                    val navPoints = doc.getElementsByTagName("*")
+                    for (i in 0 until navPoints.length) {
+                        val el = navPoints.item(i) as? Element ?: continue
+                        if ((el.localName ?: el.tagName) == "navPoint") {
+                            val label = findFirstChildText(el, "text")
+                            val src = findFirstChildAttr(el, "content", "src")
+                            if (!label.isNullOrBlank() && !src.isNullOrBlank()) {
+                                val resolved = resolveRelativePath(ncxDir, src)
+                                val chIdx = spinePaths.indexOfFirst { it.equals(resolved, ignoreCase = true) }
+                                if (chIdx >= 0) {
+                                    result.add(TocItem(label.trim(), chIdx))
+                                }
                             }
                         }
                     }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
             }
         }
-        if (result.isEmpty() && navHref != null && entries.containsKey(navHref)) {
-            val navDir = navHref.substringBeforeLast('/', "")
-            try {
-                val doc = parseXmlSecurely(entries[navHref]!!)
-                val links = doc.getElementsByTagName("*")
-                for (i in 0 until links.length) {
-                    val el = links.item(i) as? Element ?: continue
-                    if ((el.localName ?: el.tagName) == "a") {
-                        val href = el.getAttribute("href").substringBefore('#')
-                        val label = el.textContent?.trim()
-                        if (href.isNotBlank() && !label.isNullOrBlank()) {
-                            val resolved = resolveRelativePath(navDir, href)
-                            val chIdx = spinePaths.indexOf(resolved)
-                            if (chIdx >= 0) {
-                                result.add(TocItem(label, chIdx))
+        if (result.isEmpty() && navHref != null) {
+            val navBytes = findEntryBytes(entries, navHref)
+            if (navBytes != null) {
+                val navDir = navHref.substringBeforeLast('/', "")
+                try {
+                    val doc = parseXmlSecurely(navBytes)
+                    val links = doc.getElementsByTagName("*")
+                    for (i in 0 until links.length) {
+                        val el = links.item(i) as? Element ?: continue
+                        if ((el.localName ?: el.tagName) == "a") {
+                            val href = el.getAttribute("href")
+                            val label = el.textContent?.trim()
+                            if (href.isNotBlank() && !label.isNullOrBlank()) {
+                                val resolved = resolveRelativePath(navDir, href)
+                                val chIdx = spinePaths.indexOfFirst { it.equals(resolved, ignoreCase = true) }
+                                if (chIdx >= 0) {
+                                    result.add(TocItem(label, chIdx))
+                                }
                             }
                         }
                     }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
             }
         }
         if (result.isEmpty()) {
@@ -352,7 +484,7 @@ object EpubSecurityParser {
     ): String {
         val safeIdx = chapterIndex.coerceIn(0, parsed.spinePaths.lastIndex)
         val path = parsed.spinePaths[safeIdx]
-        val rawHtml = String(parsed.entries[path] ?: ByteArray(0), Charsets.UTF_8)
+        val rawHtml = String(findEntryBytes(parsed.entries, path) ?: ByteArray(0), Charsets.UTF_8)
 
         val (bgHex, fgHex) = when (theme) {
             ReaderThemeMode.WHITE -> "#FFFFFF" to "#1A1C1E"
@@ -376,7 +508,7 @@ object EpubSecurityParser {
             <head>
               <meta charset="utf-8" />
               <meta http-equiv="Content-Security-Policy" content="$csp" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
               <style>
                 @font-face {
                   font-family: 'ReadMCInter';
@@ -401,7 +533,7 @@ object EpubSecurityParser {
                   color: $fgHex !important;
                   font-family: $fontFamilyCss !important;
                 }
-                img {
+                img, svg, image {
                   max-width: 100% !important;
                   height: auto !important;
                 }
@@ -436,16 +568,6 @@ object EpubSecurityParser {
             }
         }
         return cleaned
-    }
-
-    fun resolveRelativePath(baseDir: String, relativeHref: String): String {
-        val decodedHref = try {
-            URI(relativeHref.substringBefore('#')).path ?: relativeHref
-        } catch (_: Exception) {
-            relativeHref.substringBefore('#')
-        }
-        val combined = if (baseDir.isBlank()) decodedHref else "$baseDir/$decodedHref"
-        return normalizeAndValidateZipPath(combined)
     }
 
     fun guessMimeType(path: String): String {
@@ -505,4 +627,8 @@ object EpubSecurityParser {
         val mediaType: String,
         val properties: String
     )
+
+    private val ENTITY_DECL_REGEX = Regex("<!ENTITY\\b", RegexOption.IGNORE_CASE)
+    private val DOCTYPE_REGEX = Regex("<!DOCTYPE[^>]*?(?:\\[[^]]*])?>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val IMAGE_ATTR_REGEX = Regex("(?:src|xlink:href|href)\\s*=\\s*[\"']([^\"']+\\.(?:jpe?g|png|webp|gif))[\"']", RegexOption.IGNORE_CASE)
 }

@@ -45,6 +45,7 @@ class AppContainer(context: Context) {
     )
 
     val ebookRepository = EbookRepository(
+        context = appContext,
         ebookDao = database.ebookDao(),
         uriManager = uriManager,
         fileImporter = fileImporter,

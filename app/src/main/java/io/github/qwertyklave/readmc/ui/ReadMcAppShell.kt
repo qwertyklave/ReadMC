@@ -3,6 +3,7 @@ package io.github.qwertyklave.readmc.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -169,23 +170,6 @@ fun ReadMcAppShell() {
         settingsVm.clearStatusMessage()
     }
 
-    if (showFullPlayer && playerState.hasActiveMedia) {
-        FullPlayerScreen(
-            viewModel = audiobooksVm,
-            onCollapse = { showFullPlayer = false }
-        )
-        return
-    }
-
-    activeReaderEbookId?.let { ebookId ->
-        EbookReaderScreen(
-            ebookId = ebookId,
-            viewModel = ebooksVm,
-            onBack = { activeReaderEbookId = null }
-        )
-        return
-    }
-
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -196,98 +180,116 @@ fun ReadMcAppShell() {
         it.route == TopLevelTab.Settings.route || it.route == "privacy"
     } == true
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(NocturneColors.Background),
-        containerColor = NocturneColors.Background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(NocturneColors.Surface)
-                    .navigationBarsPadding()
-            ) {
-                MiniPlayerBar(
-                    state = playerState,
-                    coverCache = container.coverCache,
-                    onOpenFullPlayer = { showFullPlayer = true },
-                    onSeekBack = { container.playerController.seekBack() },
-                    onTogglePlayPause = { container.playerController.togglePlayPause() }
-                )
-                NocturneBottomNavigationBar(
-                    selectedRoute = when {
-                        isAudiobooksSection -> TopLevelTab.Audiobooks.route
-                        currentDestination?.hierarchy?.any { it.route == TopLevelTab.Ebooks.route } == true -> TopLevelTab.Ebooks.route
-                        isSettingsSection -> TopLevelTab.Settings.route
-                        else -> TopLevelTab.Audiobooks.route
-                    },
-                    onSelectTab = { tab ->
-                        navController.navigate(tab.route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                )
-            }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = TopLevelTab.Audiobooks.route,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .statusBarsPadding()
-        ) {
-            composable(TopLevelTab.Audiobooks.route) {
-                AudiobooksHomeScreen(
-                    viewModel = audiobooksVm,
-                    hasMiniPlayer = playerState.hasActiveMedia,
-                    onOpenFolder = { folderId ->
-                        navController.navigate("folder/$folderId")
-                    }
-                )
+                .background(NocturneColors.Background),
+            containerColor = NocturneColors.Background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(NocturneColors.Surface)
+                        .navigationBarsPadding()
+                ) {
+                    MiniPlayerBar(
+                        state = playerState,
+                        coverCache = container.coverCache,
+                        onOpenFullPlayer = { showFullPlayer = true },
+                        onSeekBack = { container.playerController.seekBack() },
+                        onTogglePlayPause = { container.playerController.togglePlayPause() }
+                    )
+                    NocturneBottomNavigationBar(
+                        selectedRoute = when {
+                            isAudiobooksSection -> TopLevelTab.Audiobooks.route
+                            currentDestination?.hierarchy?.any { it.route == TopLevelTab.Ebooks.route } == true -> TopLevelTab.Ebooks.route
+                            isSettingsSection -> TopLevelTab.Settings.route
+                            else -> TopLevelTab.Audiobooks.route
+                        },
+                        onSelectTab = { tab ->
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    )
+                }
             }
-            composable(
-                route = "folder/{folderId}",
-                arguments = listOf(navArgument("folderId") { type = NavType.LongType })
-            ) { entry ->
-                val folderId = entry.arguments?.getLong("folderId") ?: return@composable
-                FolderDetailScreen(
-                    folderId = folderId,
-                    viewModel = audiobooksVm,
-                    hasMiniPlayer = playerState.hasActiveMedia,
-                    onBack = { navController.popBackStack() },
-                    onOpenFullPlayer = { showFullPlayer = true }
-                )
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = TopLevelTab.Audiobooks.route,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .statusBarsPadding()
+            ) {
+                composable(TopLevelTab.Audiobooks.route) {
+                    AudiobooksHomeScreen(
+                        viewModel = audiobooksVm,
+                        hasMiniPlayer = playerState.hasActiveMedia,
+                        onOpenFolder = { folderId ->
+                            navController.navigate("folder/$folderId")
+                        }
+                    )
+                }
+                composable(
+                    route = "folder/{folderId}",
+                    arguments = listOf(navArgument("folderId") { type = NavType.LongType })
+                ) { entry ->
+                    val folderId = entry.arguments?.getLong("folderId") ?: return@composable
+                    FolderDetailScreen(
+                        folderId = folderId,
+                        viewModel = audiobooksVm,
+                        hasMiniPlayer = playerState.hasActiveMedia,
+                        onBack = { navController.popBackStack() },
+                        onOpenFullPlayer = { showFullPlayer = true }
+                    )
+                }
+                composable(TopLevelTab.Ebooks.route) {
+                    EbookLibraryScreen(
+                        viewModel = ebooksVm,
+                        hasMiniPlayer = playerState.hasActiveMedia,
+                        onOpenReader = { ebookId -> activeReaderEbookId = ebookId }
+                    )
+                }
+                composable(TopLevelTab.Settings.route) {
+                    SettingsScreen(
+                        viewModel = settingsVm,
+                        hasMiniPlayer = playerState.hasActiveMedia,
+                        onOpenPrivacyScreen = { navController.navigate("privacy") }
+                    )
+                }
+                composable("privacy") {
+                    PrivacySecurityScreen(
+                        viewModel = settingsVm,
+                        hasMiniPlayer = playerState.hasActiveMedia,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
-            composable(TopLevelTab.Ebooks.route) {
-                EbookLibraryScreen(
-                    viewModel = ebooksVm,
-                    hasMiniPlayer = playerState.hasActiveMedia,
-                    onOpenReader = { ebookId -> activeReaderEbookId = ebookId }
-                )
-            }
-            composable(TopLevelTab.Settings.route) {
-                SettingsScreen(
-                    viewModel = settingsVm,
-                    hasMiniPlayer = playerState.hasActiveMedia,
-                    onOpenPrivacyScreen = { navController.navigate("privacy") }
-                )
-            }
-            composable("privacy") {
-                PrivacySecurityScreen(
-                    viewModel = settingsVm,
-                    hasMiniPlayer = playerState.hasActiveMedia,
-                    onBack = { navController.popBackStack() }
-                )
-            }
+        }
+
+        if (showFullPlayer && playerState.hasActiveMedia) {
+            BackHandler { showFullPlayer = false }
+            FullPlayerScreen(
+                viewModel = audiobooksVm,
+                onCollapse = { showFullPlayer = false }
+            )
+        }
+
+        activeReaderEbookId?.let { ebookId ->
+            EbookReaderScreen(
+                ebookId = ebookId,
+                viewModel = ebooksVm,
+                onBack = { activeReaderEbookId = null }
+            )
         }
     }
 
