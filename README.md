@@ -1,4 +1,4 @@
-# ReadMC
+# <img src="docs/screenshots/readmc-icon.svg" width="36" height="36" align="absmiddle" alt="ReadMC İkonu" /> ReadMC
 
 Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı modern Android **yerel sesli kitap oynatıcısı** ve **e-kitap okuyucusu**.
 
