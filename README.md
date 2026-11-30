@@ -10,6 +10,17 @@ Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı mode
 
 ---
 
+## Telefona Nasıl Kurulur? (Kullanıcılar İçin)
+
+ReadMC Google Play'de değil, doğrudan **GitHub Releases** üzerinden imzalı APK olarak dağıtılır:
+
+1. Sağdaki **[Releases](https://github.com/qwertyklave/ReadMC/releases)** bölümüne (veya [v1.0.0 Sürüm Sayfasına](https://github.com/qwertyklave/ReadMC/releases/tag/v1.0.0)) tıklayın.
+2. **Assets** altındaki **`ReadMC-v1.0.0-release.apk`** dosyasına dokunup telefonunuza indirin.
+3. İndirilen `.apk` dosyasına dokunun. Android ilk kez GitHub/tarayıcı üzerinden kurulum yaparken *"Bu kaynaktan bilinmeyen uygulamalara izin ver"* uyarısı gösterirse yalnızca bu kurulum için izin verip **Yükle**'ye basın.
+4. *(İsteğe bağlı)* Yeni bir sürüm çıktığında eski uygulamayı **silmeden** doğrudan yeni APK'yı üstüne kurun — tüm klasörleriniz, sıralamalarınız ve kaldığınız yerler korunur.
+
+---
+
 ## Öne Çıkan Özellikler
 
 ### Sesli Kitap Motoru (Media3 / ExoPlayer)
