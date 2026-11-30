@@ -1,6 +1,8 @@
 # ReadMC
 
-Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı modern Android **sesli kitap oynatıcısı** ve **e-kitap okuyucusu**.
+Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı modern Android **yerel sesli kitap oynatıcısı** ve **e-kitap okuyucusu**.
+
+> **Önemli Kullanım ve Telif Bildirimi:** ReadMC yalnızca bir **medya oynatıcı (player) ve okuyucu** uygulamasıdır. Uygulamanın ve APK dosyasının içinde **hiçbir sesli kitap, e-kitap, kapak görseli veya telifli içerik bulunmaz**. Tüm sesli kitaplar ve e-kitaplar (`MP3, M4A, M4B, EPUB, PDF, TXT` vb.) yalnızca kullanıcının kendi cihazındaki dosyalardan kendisi tarafından eklenir.
 
 - **Paket Kimliği (`applicationId`):** `io.github.qwertyklave.readmc`
 - **Minimum Android Sürümü:** Android 8.0 (API 26)
@@ -11,6 +13,8 @@ Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı mode
 ---
 
 ## Ekran Görüntüleri (Nocturne Audio & Reader Tasarımı)
+
+> **Not:** Aşağıdaki görseller yalnızca **arayüz tasarımını göstermek amacıyla hazırlanmış örnek ekran görüntüleridir**. Görsellerde yer alan kitap adları ve kapak tasarımları temsili örneklerdir; uygulamanın içinde yer almaz ve dağıtılmaz.
 
 | Sesli Kitap Ana Ekranı (D1) | Klasör İçi Sıralama (D3) | Tam Ekran Oynatıcı (D5) | E-Kitap Kütüphanesi (D8) |
 | :---: | :---: | :---: | :---: |

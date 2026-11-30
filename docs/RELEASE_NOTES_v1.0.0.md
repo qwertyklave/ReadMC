@@ -1,6 +1,8 @@
 # ReadMC v1.0.0 — İlk Kararlı Sürüm
 
-**ReadMC**, tamamen çevrimdışı çalışan, gizlilik ve güncelleme veri kalıcılığı odaklı Android sesli kitap oynatıcısı ve e-kitap okuyucusudur (`minSdk 26` / Android 8.0+, `targetSdk 35`).
+**ReadMC**, tamamen çevrimdışı çalışan, gizlilik ve güncelleme veri kalıcılığı odaklı Android **yerel sesli kitap oynatıcısı ve e-kitap okuyucusudur** (`minSdk 26` / Android 8.0+, `targetSdk 35`).
+
+> **Kullanım Amacı ve İçerik Bildirimi:** ReadMC yalnızca bir **oynatıcı (player) ve okuyucu** aracıdır. APK içerisinde hiçbir kitap, ses dosyası veya telifli içerik bulunmaz; tüm dosyalar kullanıcı tarafından kendi cihazından seçilerek eklenir.
 
 ## Öne Çıkanlar
 - **Klasör Bazlı Sesli Kitap Kütüphanesi:** `Klasörler → Klasör İçindeki Kitaplar → Kitabın Ses Parçaları` hiyerarşisi. Her klasör kendi kitap sırasını ve kaldığı oynatma konumunu diğer klasörlerden bağımsız korur.
