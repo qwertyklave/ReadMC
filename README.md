@@ -10,6 +10,14 @@ Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı mode
 
 ---
 
+## Ekran Görüntüleri (Nocturne Audio & Reader Tasarımı)
+
+| Sesli Kitap Ana Ekranı (D1) | Klasör İçi Sıralama (D3) | Tam Ekran Oynatıcı (D5) | E-Kitap Kütüphanesi (D8) |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/d1-audiobooks-home.png" width="210" alt="Sesli Kitap Ana Ekranı" /> | <img src="docs/screenshots/d3-folder-detail.png" width="210" alt="Klasör İçi" /> | <img src="docs/screenshots/d5-full-player.png" width="210" alt="Tam Ekran Oynatıcı" /> | <img src="docs/screenshots/d8-ebooks.png" width="210" alt="E-Kitap Sekmesi" /> |
+
+---
+
 ## Telefona Nasıl Kurulur? (Kullanıcılar İçin)
 
 ReadMC Google Play'de değil, doğrudan **GitHub Releases** üzerinden imzalı APK olarak dağıtılır:
