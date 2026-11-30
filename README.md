@@ -27,7 +27,7 @@ Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı mode
 ReadMC Google Play'de değil, doğrudan **GitHub Releases** üzerinden imzalı APK olarak dağıtılır:
 
 1. Her zaman **en güncel sürümü** indirmek için **[Son Sürüm (Latest Release)](https://github.com/qwertyklave/ReadMC/releases/latest)** sayfasına tıklayın (eski sürümler de sürüm geçmişi olarak [Releases](https://github.com/qwertyklave/ReadMC/releases) altında durur).
-2. **Assets** altındaki **`ReadMC-v1.0.1-release.apk`** (veya en yeni sürüm APK) dosyasına dokunup telefonunuza indirin.
+2. **Assets** altındaki **`ReadMC-v1.0.2-release.apk`** (veya en yeni sürüm APK) dosyasına dokunup telefonunuza indirin.
 3. İndirilen `.apk` dosyasına dokunun. Android ilk kez GitHub/tarayıcı üzerinden kurulum yaparken *"Bu kaynaktan bilinmeyen uygulamalara izin ver"* uyarısı gösterirse izin verip **Yükle**'ye basın.
 4. *(İsteğe bağlı)* Yeni bir sürüm çıktığında eski uygulamayı **silmeden** doğrudan yeni APK'yı üstüne kurun — tüm klasörleriniz, sıralamalarınız ve kaldığınız yerler korunur.
 
@@ -83,8 +83,8 @@ Ek olarak, `androidx.core` tarafından Android 8–12 (API 26–32) cihazlarda u
 - İsteğe bağlı *Uygulamaya Kopyala* modu ana thread dışında UUID hedefli dosya adıyla kopyalar (path traversal engelli).
 
 ### 4. Güvenilmez Dosya Koruması
-- **EPUB (ZIP):** Zip-slip yol geçişi koruması, gerçek açılmış bayt sayımı ile zip-bomb sınırı, DTD/harici varlık kapalı XXE korumalı XML ayrıştırıcı; JavaScript, dosya/ağ erişimi ve dış linkleri kapalı sertleştirilmiş `WebView` (`shouldInterceptRequest`).
-- **PDF & TXT:** Platform `PdfRenderer` ve OOM korumalı sayfa bitmap önbelleği; boyut sınırlı TXT okuyucu.
+- **EPUB (ZIP):** Zip-slip yol geçişi koruması, gerçek açılmış bayt sayımı ile zip-bomb sınırı, DTD/harici varlık kapalı XXE korumalı XML ayrıştırıcı; **WebView / tarayıcı motoru olmadan** tamamen yerel Jetpack Compose metin ve gömülü görsel ayrıştırıcısı (`EpubComposeParser`, `verifyNoWebViewUsage` kapısı ile denetlenir).
+- **PDF & TXT:** Tek iş parçacığına serileştirilmiş çökme-korumalı platform `PdfRenderer` ve OOM korumalı sayfa bitmap önbelleği; boyut sınırlı TXT okuyucu.
 
 ---
 
@@ -101,16 +101,16 @@ Ek olarak, `androidx.core` tarafından Android 8–12 (API 26–32) cihazlarda u
 
 ## Kurulum ve APK Doğrulama
 
-[GitHub Releases](https://github.com/qwertyklave/ReadMC/releases) sayfasından `ReadMC-v1.0.1-release.apk` dosyasını indirip kurmadan önce izinlerini, dosya bütünlüğünü ve imzasını doğrulayabilirsiniz:
+[GitHub Releases](https://github.com/qwertyklave/ReadMC/releases) sayfasından `ReadMC-v1.0.2-release.apk` dosyasını indirip kurmadan önce izinlerini, dosya bütünlüğünü ve imzasını doğrulayabilirsiniz:
 
 ### İzin Kontrolü
 ```bash
-aapt2 dump permissions ReadMC-v1.0.1-release.apk
+aapt2 dump permissions ReadMC-v1.0.2-release.apk
 ```
 
 ### İmza Doğrulama
 ```bash
-apksigner verify --verbose --print-certs ReadMC-v1.0.1-release.apk
+apksigner verify --verbose --print-certs ReadMC-v1.0.2-release.apk
 ```
 
 Resmî ReadMC release imzası **SHA-256** sertifika parmak izi:
@@ -118,9 +118,9 @@ Resmî ReadMC release imzası **SHA-256** sertifika parmak izi:
 C0:99:FB:53:C7:25:41:00:D0:98:88:A9:E9:91:A0:33:7E:2E:52:DE:79:8D:8C:DB:E4:3F:81:5B:4A:DD:47:12
 ```
 
-`ReadMC-v1.0.1-release.apk` dosya **SHA-256** özeti:
+`ReadMC-v1.0.2-release.apk` dosya **SHA-256** özeti:
 ```text
-463866430D627F458F0BBDEFC6FB40B63ED2487B14C4E882BD642882672B1084
+222431A058565D6F40101DC7EBE8F722AE06D049EEF6B6E8AD5CFDF3645D9E91
 ```
 
 ---

@@ -2,8 +2,6 @@ package io.github.qwertyklave.readmc.reader.epub
 
 import android.content.Context
 import android.net.Uri
-import io.github.qwertyklave.readmc.data.preferences.ReaderFontType
-import io.github.qwertyklave.readmc.data.preferences.ReaderThemeMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -32,8 +30,6 @@ object EpubSecurityParser {
     const val MAX_ENTRIES = 2000
     const val MAX_SINGLE_ENTRY_BYTES = 15 * 1024 * 1024 // 15 MB
     const val MAX_TOTAL_UNCOMPRESSED_BYTES = 100L * 1024L * 1024L // 100 MB
-    const val VIRTUAL_HOST = "readmc.local"
-    const val VIRTUAL_ORIGIN = "https://$VIRTUAL_HOST"
 
     class EpubSecurityException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
@@ -200,7 +196,7 @@ object EpubSecurityParser {
         return entries.entries.firstOrNull { it.key.equals(decoded, ignoreCase = true) }?.value
     }
 
-    private fun resolveEntryKey(entries: Map<String, ByteArray>, path: String): String? {
+    fun resolveEntryKey(entries: Map<String, ByteArray>, path: String): String? {
         if (entries.containsKey(path)) return path
         val decoded = try {
             URLDecoder.decode(path, "UTF-8")
@@ -218,7 +214,9 @@ object EpubSecurityParser {
             throw EpubSecurityException("XML güvenlik ihlali: harici/dahili ENTITY bildirimi engellendi.")
         }
         // Strip benign EPUB 2 DOCTYPE (e.g. <!DOCTYPE ncx PUBLIC ...>) so Android/Xerces never fetches external DTDs.
-        val sanitizedText = DOCTYPE_REGEX.replace(rawText, "")
+        val withoutDoctype = DOCTYPE_REGEX.replace(rawText, "")
+        // Convert common HTML named entities to numeric XML character references after DOCTYPE removal.
+        val sanitizedText = normalizeCommonHtmlEntitiesForXml(withoutDoctype)
 
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
@@ -473,115 +471,10 @@ object EpubSecurityParser {
         return result.distinctBy { "${it.chapterIndex}:${it.title}" }
     }
 
-    fun buildStyledChapterHtml(
-        parsed: ParsedEbook,
-        chapterIndex: Int,
-        theme: ReaderThemeMode,
-        fontType: ReaderFontType,
-        fontSizeSp: Int,
-        lineHeight: Float,
-        marginDp: Int
-    ): String {
-        val safeIdx = chapterIndex.coerceIn(0, parsed.spinePaths.lastIndex)
-        val path = parsed.spinePaths[safeIdx]
-        val rawHtml = String(findEntryBytes(parsed.entries, path) ?: ByteArray(0), Charsets.UTF_8)
-
-        val (bgHex, fgHex) = when (theme) {
-            ReaderThemeMode.WHITE -> "#FFFFFF" to "#1A1C1E"
-            ReaderThemeMode.SEPIA -> "#F4ECD8" to "#3E3022"
-            ReaderThemeMode.BLACK -> "#000000" to "#FFFFFF"
-            ReaderThemeMode.NIGHT_GREEN -> "#092328" to "#EAF4EE"
-        }
-
-        val fontFamilyCss = when (fontType) {
-            ReaderFontType.SANS -> "'ReadMCInter', sans-serif"
-            ReaderFontType.SERIF -> "'ReadMCMerriweather', serif"
-        }
-
-        val bodyContent = extractBodyInnerHtml(rawHtml)
-        val csp = "default-src 'none'; style-src 'unsafe-inline' $VIRTUAL_ORIGIN; " +
-            "img-src $VIRTUAL_ORIGIN data:; font-src $VIRTUAL_ORIGIN;"
-
-        return """
-            <!DOCTYPE html>
-            <html>
-            <head>
-              <meta charset="utf-8" />
-              <meta http-equiv="Content-Security-Policy" content="$csp" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=5.0, user-scalable=yes" />
-              <style>
-                @font-face {
-                  font-family: 'ReadMCInter';
-                  src: url('$VIRTUAL_ORIGIN/__fonts/inter.ttf');
-                }
-                @font-face {
-                  font-family: 'ReadMCMerriweather';
-                  src: url('$VIRTUAL_ORIGIN/__fonts/merriweather.ttf');
-                }
-                html, body {
-                  margin: 0;
-                  padding: ${marginDp}px;
-                  background-color: $bgHex !important;
-                  color: $fgHex !important;
-                  font-family: $fontFamilyCss !important;
-                  font-size: ${fontSizeSp}px !important;
-                  line-height: $lineHeight !important;
-                  word-wrap: break-word;
-                  overflow-wrap: break-word;
-                }
-                p, div, span, li, blockquote, h1, h2, h3, h4 {
-                  color: $fgHex !important;
-                  font-family: $fontFamilyCss !important;
-                }
-                img, svg, image {
-                  max-width: 100% !important;
-                  height: auto !important;
-                }
-                a {
-                  color: #8BBB92;
-                  text-decoration: none;
-                  pointer-events: none;
-                }
-              </style>
-            </head>
-            <body>
-              $bodyContent
-            </body>
-            </html>
-        """.trimIndent()
-    }
-
-    private fun extractBodyInnerHtml(rawHtml: String): String {
-        val cleaned = rawHtml
-            .replace(Regex("(?is)<script[^>]*>.*?</script>"), "")
-            .replace(Regex("(?is)<iframe[^>]*>.*?</iframe>"), "")
-            .replace(Regex("(?is)<object[^>]*>.*?</object>"), "")
-            .replace(Regex("(?is)on\\w+\\s*=\\s*\"[^\"]*\""), "")
-            .replace(Regex("(?is)on\\w+\\s*=\\s*'[^']*'"), "")
-
-        val bodyStart = cleaned.indexOf("<body", ignoreCase = true)
-        if (bodyStart >= 0) {
-            val openEnd = cleaned.indexOf('>', bodyStart)
-            val bodyEnd = cleaned.lastIndexOf("</body>", ignoreCase = true)
-            if (openEnd > bodyStart && bodyEnd > openEnd) {
-                return cleaned.substring(openEnd + 1, bodyEnd)
-            }
-        }
-        return cleaned
-    }
-
-    fun guessMimeType(path: String): String {
-        val lower = path.lowercase()
-        return when {
-            lower.endsWith(".xhtml") || lower.endsWith(".html") -> "text/html"
-            lower.endsWith(".css") -> "text/css"
-            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
-            lower.endsWith(".png") -> "image/png"
-            lower.endsWith(".gif") -> "image/gif"
-            lower.endsWith(".svg") -> "image/svg+xml"
-            lower.endsWith(".webp") -> "image/webp"
-            lower.endsWith(".ttf") -> "font/ttf"
-            else -> "application/octet-stream"
+    private fun normalizeCommonHtmlEntitiesForXml(xml: String): String {
+        if (!xml.contains('&')) return xml
+        return HTML_NAMED_ENTITY_REGEX.replace(xml) { match ->
+            HTML_XML_NUMERIC_ENTITIES[match.groupValues[1].lowercase()] ?: match.value
         }
     }
 
@@ -631,4 +524,22 @@ object EpubSecurityParser {
     private val ENTITY_DECL_REGEX = Regex("<!ENTITY\\b", RegexOption.IGNORE_CASE)
     private val DOCTYPE_REGEX = Regex("<!DOCTYPE[^>]*?(?:\\[[^]]*])?>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val IMAGE_ATTR_REGEX = Regex("(?:src|xlink:href|href)\\s*=\\s*[\"']([^\"']+\\.(?:jpe?g|png|webp|gif))[\"']", RegexOption.IGNORE_CASE)
+    private val HTML_NAMED_ENTITY_REGEX = Regex("&([a-zA-Z]+);")
+    private val HTML_XML_NUMERIC_ENTITIES = mapOf(
+        "nbsp" to "&#160;",
+        "mdash" to "&#8212;",
+        "ndash" to "&#8211;",
+        "hellip" to "&#8230;",
+        "ldquo" to "&#8220;",
+        "rdquo" to "&#8221;",
+        "lsquo" to "&#8216;",
+        "rsquo" to "&#8217;",
+        "laquo" to "&#171;",
+        "raquo" to "&#187;",
+        "copy" to "&#169;",
+        "reg" to "&#174;",
+        "trade" to "&#8482;",
+        "bull" to "&#8226;",
+        "middot" to "&#183;"
+    )
 }

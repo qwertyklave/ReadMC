@@ -44,8 +44,8 @@ android {
         applicationId = "io.github.qwertyklave.readmc"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -368,14 +368,34 @@ val verifyNoNetworkLibraries by tasks.registering {
     }
 }
 
+val verifyNoWebViewUsage by tasks.registering {
+    doLast {
+        val srcDir = file("src/main")
+        val offending = fileTree(srcDir) {
+            include("**/*.kt", "**/*.java", "**/*.xml")
+        }.files.filter { f ->
+            val content = f.readText(Charsets.UTF_8)
+            content.contains("android.webkit") || content.contains("WebView")
+        }
+        if (offending.isNotEmpty()) {
+            throw GradleException(
+                "WEBVIEW GATE FAILED: WebView / android.webkit reference found in: " +
+                    offending.joinToString { it.relativeTo(projectDir).path }
+            )
+        }
+        logger.lifecycle("WEBVIEW GATE PASSED: zero WebView / android.webkit usage in src/main.")
+    }
+}
+
 tasks.named("check") {
-    dependsOn(verifyMergedManifestDebug, verifyNoDestructiveMigration, verifyNoNetworkLibraries)
+    dependsOn(verifyMergedManifestDebug, verifyNoDestructiveMigration, verifyNoNetworkLibraries, verifyNoWebViewUsage)
 }
 
 afterEvaluate {
     tasks.findByName("assembleRelease")?.dependsOn(
         verifyMergedManifestRelease,
         verifyNoDestructiveMigration,
-        verifyNoNetworkLibraries
+        verifyNoNetworkLibraries,
+        verifyNoWebViewUsage
     )
 }

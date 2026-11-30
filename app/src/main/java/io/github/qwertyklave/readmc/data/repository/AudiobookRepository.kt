@@ -15,6 +15,7 @@ import io.github.qwertyklave.readmc.data.db.entity.FolderEntity
 import io.github.qwertyklave.readmc.data.media.LocalCoverCache
 import io.github.qwertyklave.readmc.data.preferences.ImportMode
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -351,6 +352,8 @@ class AudiobookRepository(
                 playedAt = System.currentTimeMillis()
             )
             true
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             false
         }
@@ -485,6 +488,8 @@ class AudiobookRepository(
                         displayName = copied.sanitizedDisplayName,
                         fileSizeBytes = copied.bytesCopied
                     )
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (e: Exception) {
                     warnings.add("$safeName kopyalanamadı: ${e.message ?: "Bilinmeyen hata"}")
                     null

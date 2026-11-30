@@ -18,6 +18,7 @@ import io.github.qwertyklave.readmc.data.preferences.UserPreferences
 import io.github.qwertyklave.readmc.data.preferences.UserPreferencesRepository
 import io.github.qwertyklave.readmc.data.repository.AudiobookRepository
 import io.github.qwertyklave.readmc.data.repository.EbookRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -142,6 +143,8 @@ class SettingsViewModel(
             try {
                 backupManager.exportBackupToUri(destUri)
                 _statusMessage.value = "Kitaplık yedeği başarıyla kaydedildi."
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _statusMessage.value = "Yedekleme hatası: ${e.message ?: "Bilinmeyen hata"}"
             }
@@ -159,6 +162,8 @@ class SettingsViewModel(
                         append(" ${summary.missingFilesToRelink} eksik dosya için 'Eksik Dosyaları Yeniden Bağla' aracını kullanabilirsiniz.")
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _statusMessage.value = e.message ?: "Yedek dosyası okunamadı."
             }

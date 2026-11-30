@@ -16,6 +16,7 @@ import io.github.qwertyklave.readmc.data.preferences.UserPreferences
 import io.github.qwertyklave.readmc.data.preferences.UserPreferencesRepository
 import io.github.qwertyklave.readmc.data.repository.AudiobookRepository
 import io.github.qwertyklave.readmc.player.ReadMcPlayerController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -189,6 +190,8 @@ class AudiobooksViewModel(
                     }
                 }
                 _statusMessage.value = msg
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _importProgress.value = null
                 _statusMessage.value = "İçe aktarma durduruldu: ${e.message ?: "İptal edildi"}"

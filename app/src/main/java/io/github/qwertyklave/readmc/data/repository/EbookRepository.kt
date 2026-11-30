@@ -13,7 +13,10 @@ import io.github.qwertyklave.readmc.data.media.LocalCoverCache
 import io.github.qwertyklave.readmc.data.preferences.ImportMode
 import io.github.qwertyklave.readmc.reader.epub.EpubSecurityParser
 import io.github.qwertyklave.readmc.reader.pdf.SafePdfReader
+import io.github.qwertyklave.readmc.reader.txt.SafeTxtReader
+import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -28,6 +31,14 @@ class EbookRepository(
     private val fileImporter: SafeFileImporter,
     private val coverCache: LocalCoverCache
 ) {
+    data class LoadedReaderDocument(
+        val ebook: EbookEntity,
+        val parsedEpub: EpubSecurityParser.ParsedEbook? = null,
+        val pdfReader: SafePdfReader? = null,
+        val txtPages: List<String> = emptyList(),
+        val resolvedTitle: String,
+        val resolvedTotalUnits: Int
+    )
     fun observeAllEbooks(): Flow<List<EbookEntity>> = ebookDao.observeAllEbooks()
 
     fun observeEbook(ebookId: Long): Flow<EbookEntity?> = ebookDao.observeEbookById(ebookId)
@@ -69,10 +80,12 @@ class EbookRepository(
                     resolvedUri = copy.fileUri
                     sourceType = FileSourceType.APP_COPY
                     fileSize = copy.bytesCopied
-                } catch (e: Exception) {
-                    warnings.add("$safeName kopyalanamadı: ${e.message ?: "Hata"}")
-                    continue
-                }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        warnings.add("$safeName kopyalanamadı: ${e.message ?: "Hata"}")
+                        continue
+                    }
             } else {
                 val quota = uriManager.getQuotaStatus()
                 if (quota.isAtLimit) {
@@ -101,19 +114,26 @@ class EbookRepository(
                         author = parsed.author?.takeIf { it.isNotBlank() }?.take(120)
                         totalUnits = parsed.spinePaths.size.coerceAtLeast(1)
                         coverKey = coverCache.saveDownsampledCover(parsed.coverBytes)
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: Exception) {
                         // Reader will report exact parse error if corrupted
                     }
                 }
                 EbookFormat.PDF -> {
                     try {
-                        SafePdfReader.open(context, resolvedUri).use { pdf ->
+                        val pdf = SafePdfReader.open(context, resolvedUri)
+                        try {
                             totalUnits = pdf.pageCount.coerceAtLeast(1)
                             val firstPage = pdf.renderPage(0, 420)
                             if (firstPage != null) {
                                 coverKey = coverCache.saveDownsampledBitmap(firstPage)
                             }
+                        } finally {
+                            pdf.closeSafely()
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: Exception) {
                     }
                 }
@@ -140,6 +160,74 @@ class EbookRepository(
         added to warnings
     }
 
+    suspend fun openReaderDocument(ebookId: Long): LoadedReaderDocument = withContext(Dispatchers.IO) {
+        val book = ebookDao.getEbookById(ebookId)
+            ?: throw IOException("E-kitap kaydı bulunamadı.")
+        when (book.format) {
+            EbookFormat.EPUB -> {
+                val parsed = EpubSecurityParser.parseFromUri(context, book.sourceUri)
+                val units = parsed.spinePaths.size.coerceAtLeast(1)
+                updateMetadataAndCover(
+                    ebookId = book.id,
+                    title = parsed.title,
+                    author = parsed.author,
+                    totalUnits = units,
+                    coverBytes = parsed.coverBytes
+                )
+                LoadedReaderDocument(
+                    ebook = book,
+                    parsedEpub = parsed,
+                    resolvedTitle = parsed.title?.takeIf { it.isNotBlank() } ?: book.title,
+                    resolvedTotalUnits = units
+                )
+            }
+            EbookFormat.PDF -> {
+                val reader = SafePdfReader.open(context, book.sourceUri)
+                val units = reader.pageCount.coerceAtLeast(1)
+                try {
+                    val coverBytes = if (book.coverCacheKey == null) {
+                        val bmp = reader.renderPage(0, 420)
+                        if (bmp != null) coverCache.saveDownsampledBitmap(bmp) else null
+                    } else {
+                        null
+                    }
+                    if (coverBytes != null && book.coverCacheKey == null) {
+                        val latest = ebookDao.getEbookById(book.id) ?: book
+                        ebookDao.updateEbook(
+                            latest.copy(
+                                totalPagesOrChapters = units,
+                                coverCacheKey = coverBytes
+                            )
+                        )
+                    } else {
+                        updateMetadataAndCover(book.id, null, null, units, null)
+                    }
+                } catch (ce: CancellationException) {
+                    reader.closeSafely()
+                    throw ce
+                }
+                LoadedReaderDocument(
+                    ebook = book,
+                    pdfReader = reader,
+                    resolvedTitle = book.title,
+                    resolvedTotalUnits = units
+                )
+            }
+            EbookFormat.TXT -> {
+                val pages = SafeTxtReader.loadPages(context, book.sourceUri)
+                val units = pages.size.coerceAtLeast(1)
+                updateMetadataAndCover(book.id, null, null, units, null)
+                LoadedReaderDocument(
+                    ebook = book,
+                    txtPages = pages,
+                    resolvedTitle = book.title,
+                    resolvedTotalUnits = units
+                )
+            }
+            else -> throw IOException("Desteklenmeyen e-kitap formatı.")
+        }
+    }
+
     /**
      * Backfills missing covers/metadata for already-imported e-books (e.g., upgraded from v1.0.0)
      * without disturbing any reading progress or user data.
@@ -155,32 +243,41 @@ class EbookRepository(
                         val parsed = EpubSecurityParser.parseFromUri(context, book.sourceUri)
                         val key = coverCache.saveDownsampledCover(parsed.coverBytes)
                         if (key != null || parsed.spinePaths.size != book.totalPagesOrChapters) {
+                            val latest = ebookDao.getEbookById(book.id) ?: continue
                             ebookDao.updateEbook(
-                                book.copy(
-                                    title = parsed.title?.takeIf { it.isNotBlank() }?.take(160) ?: book.title,
-                                    author = parsed.author?.takeIf { it.isNotBlank() }?.take(120) ?: book.author,
-                                    totalPagesOrChapters = parsed.spinePaths.size.coerceAtLeast(book.totalPagesOrChapters),
-                                    coverCacheKey = key
+                                latest.copy(
+                                    title = parsed.title?.takeIf { it.isNotBlank() }?.take(160) ?: latest.title,
+                                    author = parsed.author?.takeIf { it.isNotBlank() }?.take(120) ?: latest.author,
+                                    totalPagesOrChapters = parsed.spinePaths.size.coerceAtLeast(latest.totalPagesOrChapters),
+                                    coverCacheKey = key ?: latest.coverCacheKey
                                 )
                             )
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: Exception) {
                     }
                 }
                 EbookFormat.PDF -> {
                     try {
-                        SafePdfReader.open(context, book.sourceUri).use { pdf ->
+                        val pdf = SafePdfReader.open(context, book.sourceUri)
+                        try {
                             val firstPage = pdf.renderPage(0, 420)
                             val key = firstPage?.let { coverCache.saveDownsampledBitmap(it) }
                             if (key != null || pdf.pageCount != book.totalPagesOrChapters) {
+                                val latest = ebookDao.getEbookById(book.id) ?: continue
                                 ebookDao.updateEbook(
-                                    book.copy(
-                                        totalPagesOrChapters = pdf.pageCount.coerceAtLeast(book.totalPagesOrChapters),
-                                        coverCacheKey = key
+                                    latest.copy(
+                                        totalPagesOrChapters = pdf.pageCount.coerceAtLeast(latest.totalPagesOrChapters),
+                                        coverCacheKey = key ?: latest.coverCacheKey
                                     )
                                 )
                             }
+                        } finally {
+                            pdf.closeSafely()
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
                     } catch (_: Exception) {
                     }
                 }
@@ -308,7 +405,9 @@ class EbookRepository(
                         displayName = copied.sanitizedDisplayName,
                         fileSize = copied.bytesCopied
                     )
-                    Result.success(Unit)
+                    return@withContext Result.success(Unit)
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (e: Exception) {
                     Result.failure(e)
                 }

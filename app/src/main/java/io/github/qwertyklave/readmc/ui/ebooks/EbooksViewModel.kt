@@ -12,6 +12,10 @@ import io.github.qwertyklave.readmc.data.preferences.ReaderThemeMode
 import io.github.qwertyklave.readmc.data.preferences.UserPreferences
 import io.github.qwertyklave.readmc.data.preferences.UserPreferencesRepository
 import io.github.qwertyklave.readmc.data.repository.EbookRepository
+import io.github.qwertyklave.readmc.reader.epub.EpubSecurityParser
+import io.github.qwertyklave.readmc.reader.pdf.SafePdfReader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,6 +31,19 @@ enum class EbookSortOption(val label: String) {
     ADDED("Eklenme tarihi")
 }
 
+data class ActiveReaderSession(
+    val ebookId: Long,
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
+    val format: String? = null,
+    val title: String = "Okuyucu",
+    val parsedEpub: EpubSecurityParser.ParsedEbook? = null,
+    val pdfReader: SafePdfReader? = null,
+    val txtPages: List<String> = emptyList(),
+    val currentUnit: Int = 0,
+    val totalUnits: Int = 1
+)
+
 class EbooksViewModel(
     private val ebookRepository: EbookRepository,
     private val preferencesRepository: UserPreferencesRepository,
@@ -41,6 +58,11 @@ class EbooksViewModel(
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _readerSession = MutableStateFlow<ActiveReaderSession?>(null)
+    val readerSession: StateFlow<ActiveReaderSession?> = _readerSession.asStateFlow()
+
+    private var readerLoadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -179,6 +201,89 @@ class EbooksViewModel(
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    fun openReaderSession(ebookId: Long) {
+        val existing = _readerSession.value
+        if (existing != null &&
+            existing.ebookId == ebookId &&
+            !existing.isLoading &&
+            existing.errorMessage == null
+        ) {
+            return
+        }
+
+        readerLoadJob?.cancel()
+        val previousPdf = existing?.pdfReader
+        _readerSession.value = ActiveReaderSession(ebookId = ebookId, isLoading = true)
+
+        readerLoadJob = viewModelScope.launch {
+            previousPdf?.closeSafely()
+            try {
+                val loaded = ebookRepository.openReaderDocument(ebookId)
+                val safeTotal = loaded.resolvedTotalUnits.coerceAtLeast(1)
+                val safeUnit = loaded.ebook.currentPageOrChapter.coerceIn(0, safeTotal - 1)
+                _readerSession.value = ActiveReaderSession(
+                    ebookId = ebookId,
+                    isLoading = false,
+                    errorMessage = null,
+                    format = loaded.ebook.format,
+                    title = loaded.resolvedTitle,
+                    parsedEpub = loaded.parsedEpub,
+                    pdfReader = loaded.pdfReader,
+                    txtPages = loaded.txtPages,
+                    currentUnit = safeUnit,
+                    totalUnits = safeTotal
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _readerSession.value = ActiveReaderSession(
+                    ebookId = ebookId,
+                    isLoading = false,
+                    errorMessage = t.message?.takeIf { it.isNotBlank() } ?: "Bu dosya okunamadı."
+                )
+            }
+        }
+    }
+
+    fun setReaderUnit(ebookId: Long, targetUnit: Int) {
+        val current = _readerSession.value ?: return
+        if (current.ebookId != ebookId) return
+        val clamped = targetUnit.coerceIn(0, (current.totalUnits - 1).coerceAtLeast(0))
+        if (current.currentUnit != clamped) {
+            _readerSession.value = current.copy(currentUnit = clamped)
+        }
+        saveReadingProgress(ebookId, clamped, 0, current.totalUnits)
+    }
+
+    fun closeReaderSession() {
+        readerLoadJob?.cancel()
+        readerLoadJob = null
+        val current = _readerSession.value
+        _readerSession.value = null
+        if (current != null) {
+            if (!current.isLoading && current.errorMessage == null) {
+                saveReadingProgress(
+                    ebookId = current.ebookId,
+                    pageOrChapter = current.currentUnit,
+                    scrollOffset = 0,
+                    totalPagesOrChapters = current.totalUnits
+                )
+            }
+            val pdfToClose = current.pdfReader
+            if (pdfToClose != null) {
+                viewModelScope.launch {
+                    pdfToClose.closeSafely()
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        _readerSession.value?.pdfReader?.close()
+        _readerSession.value = null
     }
 
     class Factory(

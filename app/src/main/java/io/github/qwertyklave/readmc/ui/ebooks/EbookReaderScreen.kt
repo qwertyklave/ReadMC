@@ -1,18 +1,11 @@
 package io.github.qwertyklave.readmc.ui.ebooks
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
-import android.view.GestureDetector
-import android.view.MotionEvent
 import android.view.WindowManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -27,7 +20,9 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,8 +34,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -51,6 +47,7 @@ import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,9 +70,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,14 +84,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import io.github.qwertyklave.readmc.R
 import io.github.qwertyklave.readmc.core.designsystem.InterFontFamily
 import io.github.qwertyklave.readmc.core.designsystem.MerriweatherFontFamily
 import io.github.qwertyklave.readmc.core.designsystem.NocturneColors
@@ -101,20 +102,18 @@ import io.github.qwertyklave.readmc.data.db.entity.EbookFormat
 import io.github.qwertyklave.readmc.data.preferences.ReaderFontType
 import io.github.qwertyklave.readmc.data.preferences.ReaderThemeMode
 import io.github.qwertyklave.readmc.data.preferences.UserPreferences
+import io.github.qwertyklave.readmc.reader.epub.EpubComposeParser
 import io.github.qwertyklave.readmc.reader.epub.EpubSecurityParser
 import io.github.qwertyklave.readmc.reader.pdf.SafePdfReader
-import io.github.qwertyklave.readmc.reader.txt.SafeTxtReader
-import java.io.ByteArrayInputStream
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+private val TopBarHeight = 56.dp
+private val BottomBarHeight = 52.dp
 
 /**
- * D9 — E-Book Reader Screen supporting EPUB (hardened networkless WebView),
- * PDF (platform PdfRenderer), and TXT, with:
- * - System BackHandler returning cleanly to E-Kitap library
- * - Tap-to-toggle immersive fullscreen top & bottom bars
- * - Pinch-to-zoom across EPUB, PDF, and TXT
- * - Aa settings, TOC, bookmarks, and Go-to-Page
+ * D9 — 100% Native Jetpack Compose E-Book Reader Screen supporting EPUB, PDF, and TXT.
+ * Eliminates any browser component completely and keeps top/bottom bars non-overlapping with centered pages.
  */
 @Composable
 fun EbookReaderScreen(
@@ -123,60 +122,30 @@ fun EbookReaderScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val ebook by viewModel.observeEbook(ebookId).collectAsState(initial = null)
+    val sessionState by viewModel.readerSession.collectAsState()
     val prefs by viewModel.userPreferences.collectAsState()
     val bookmarks by viewModel.observeBookmarks(ebookId).collectAsState(initial = emptyList())
-
-    var isLoading by remember { mutableStateOf(true) }
-    var loadError by remember { mutableStateOf<String?>(null) }
-
-    var parsedEpub by remember { mutableStateOf<EpubSecurityParser.ParsedEbook?>(null) }
-    var pdfReader by remember { mutableStateOf<SafePdfReader?>(null) }
-    var txtPages by remember { mutableStateOf<List<String>>(emptyList()) }
-
-    var currentUnit by remember(ebookId) { mutableIntStateOf(0) }
-    var initializedPosition by remember(ebookId) { mutableStateOf(false) }
 
     var showBars by remember { mutableStateOf(true) }
     var showAaSheet by remember { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
     var showGoToPageDialog by remember { mutableStateOf(false) }
 
-    val totalUnits = when (ebook?.format) {
-        EbookFormat.EPUB -> parsedEpub?.spinePaths?.size ?: 1
-        EbookFormat.PDF -> pdfReader?.pageCount ?: 1
-        EbookFormat.TXT -> txtPages.size.coerceAtLeast(1)
-        else -> 1
+    LaunchedEffect(ebookId) {
+        viewModel.openReaderSession(ebookId)
     }
 
-    // Intercept system hardware/gesture Back button so it closes ONLY the reader, never the app.
-    BackHandler {
-        viewModel.saveReadingProgress(ebookId, currentUnit, 0, totalUnits)
+    val exitReader: () -> Unit = {
+        viewModel.closeReaderSession()
         onBack()
     }
 
-    // Toggle immersive system bars when reading chrome is hidden; always restore on exit.
-    DisposableEffect(showBars) {
-        val window = (context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        if (controller != null) {
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (showBars) {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-        onDispose {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
+    // Intercept hardware/gesture Back so it exits ONLY the reader back to E-Kitap tab.
+    BackHandler(onBack = exitReader)
 
-    // Apply brightness setting cleanly while reader is open, restore on exit
+    // Apply user brightness preference safely while reader is active; restore on exit.
     DisposableEffect(prefs.readerBrightness) {
-        val activity = context as? Activity
-        val window = activity?.window
+        val window = (context as? Activity)?.window
         val origBrightness = window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         if (window != null && prefs.readerBrightness >= 0f) {
@@ -193,58 +162,11 @@ fun EbookReaderScreen(
         }
     }
 
-    DisposableEffect(ebookId) {
-        onDispose {
-            pdfReader?.close()
-            pdfReader = null
-        }
-    }
-
-    LaunchedEffect(ebook?.id, ebook?.sourceUri) {
-        val book = ebook ?: return@LaunchedEffect
-        if (!initializedPosition) {
-            currentUnit = book.currentPageOrChapter
-            initializedPosition = true
-        }
-        isLoading = true
-        loadError = null
-        try {
-            when (book.format) {
-                EbookFormat.EPUB -> {
-                    val parsed = withContext(Dispatchers.IO) {
-                        EpubSecurityParser.parseFromUri(context, book.sourceUri)
-                    }
-                    parsedEpub = parsed
-                    viewModel.updateBookMetadata(
-                        ebookId = book.id,
-                        title = parsed.title,
-                        author = parsed.author,
-                        totalUnits = parsed.spinePaths.size,
-                        coverBytes = parsed.coverBytes
-                    )
-                }
-                EbookFormat.PDF -> {
-                    pdfReader?.close()
-                    val reader = withContext(Dispatchers.IO) {
-                        SafePdfReader.open(context, book.sourceUri)
-                    }
-                    pdfReader = reader
-                    viewModel.updateBookMetadata(book.id, null, null, reader.pageCount, null)
-                }
-                EbookFormat.TXT -> {
-                    val pages = withContext(Dispatchers.IO) {
-                        SafeTxtReader.loadPages(context, book.sourceUri)
-                    }
-                    txtPages = pages
-                    viewModel.updateBookMetadata(book.id, null, null, pages.size, null)
-                }
-            }
-        } catch (t: Throwable) {
-            loadError = t.message ?: "Bu dosya okunamadı."
-        } finally {
-            isLoading = false
-        }
-    }
+    val session = sessionState?.takeIf { it.ebookId == ebookId }
+    val isLoading = session?.isLoading != false
+    val loadError = session?.errorMessage
+    val currentUnit = session?.currentUnit ?: 0
+    val totalUnits = (session?.totalUnits ?: 1).coerceAtLeast(1)
 
     val (bgColor, fgColor) = when (prefs.readerTheme) {
         ReaderThemeMode.WHITE -> NocturneColors.ReaderWhiteBg to NocturneColors.ReaderWhiteText
@@ -253,24 +175,24 @@ fun EbookReaderScreen(
         ReaderThemeMode.NIGHT_GREEN -> NocturneColors.ReaderNightGreenBg to NocturneColors.ReaderNightGreenText
     }
 
-    fun navigateToUnit(target: Int) {
-        val clamped = target.coerceIn(0, (totalUnits - 1).coerceAtLeast(0))
-        currentUnit = clamped
-        viewModel.saveReadingProgress(ebookId, clamped, 0, totalUnits)
-    }
+    val topInset by animateDpAsState(
+        targetValue = if (showBars) TopBarHeight else 8.dp,
+        label = "readerTopInset"
+    )
+    val bottomInset by animateDpAsState(
+        targetValue = if (showBars) BottomBarHeight else 8.dp,
+        label = "readerBottomInset"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        // Full-screen reading surface
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
+        // Reading Viewport
+        Box(modifier = Modifier.fillMaxSize()) {
             when {
                 isLoading -> {
                     CircularProgressIndicator(
@@ -293,42 +215,54 @@ fun EbookReaderScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = loadError.orEmpty(),
+                            text = loadError,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = fgColor
+                            color = fgColor,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
-                ebook?.format == EbookFormat.EPUB && parsedEpub != null -> {
-                    HardenedEpubWebView(
-                        parsed = parsedEpub!!,
-                        chapterIndex = currentUnit,
+                session?.format == EbookFormat.EPUB && session.parsedEpub != null -> {
+                    ComposeEpubReaderContent(
+                        parsed = session.parsedEpub,
+                        currentChapter = currentUnit,
                         prefs = prefs,
+                        bgColor = bgColor,
+                        fgColor = fgColor,
+                        topInset = topInset,
+                        bottomInset = bottomInset,
+                        onChapterChanged = { unit -> viewModel.setReaderUnit(ebookId, unit) },
                         onToggleBars = { showBars = !showBars }
                     )
                 }
-                ebook?.format == EbookFormat.PDF && pdfReader != null -> {
+                session?.format == EbookFormat.PDF && session.pdfReader != null -> {
                     PdfReaderContent(
-                        reader = pdfReader!!,
+                        reader = session.pdfReader,
                         currentPage = currentUnit,
                         continuousScroll = prefs.readerContinuousScroll,
+                        topInset = topInset,
+                        bottomInset = bottomInset,
+                        onPageChanged = { page -> viewModel.setReaderUnit(ebookId, page) },
                         onToggleBars = { showBars = !showBars }
                     )
                 }
-                ebook?.format == EbookFormat.TXT -> {
+                session?.format == EbookFormat.TXT -> {
                     TxtReaderContent(
-                        pages = txtPages,
+                        pages = session.txtPages,
                         currentPage = currentUnit,
                         prefs = prefs,
                         bgColor = bgColor,
                         fgColor = fgColor,
+                        topInset = topInset,
+                        bottomInset = bottomInset,
+                        onPageChanged = { page -> viewModel.setReaderUnit(ebookId, page) },
                         onToggleBars = { showBars = !showBars }
                     )
                 }
             }
         }
 
-        // Top Reader Bar (tap-toggled)
+        // Top Reader Bar (tap-toggled, never overlaps viewport content when topInset is applied)
         AnimatedVisibility(
             visible = showBars,
             enter = fadeIn() + slideInVertically { -it },
@@ -338,15 +272,12 @@ fun EbookReaderScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(NocturneColors.Surface.copy(alpha = 0.96f))
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .height(TopBarHeight)
+                    .background(NocturneColors.Surface)
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = {
-                    viewModel.saveReadingProgress(ebookId, currentUnit, 0, totalUnits)
-                    onBack()
-                }) {
+                IconButton(onClick = exitReader) {
                     Icon(
                         Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = "Geri",
@@ -355,7 +286,7 @@ fun EbookReaderScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = ebook?.title ?: "Okuyucu",
+                        text = session?.title ?: "Okuyucu",
                         style = MaterialTheme.typography.titleMedium,
                         color = NocturneColors.TextPrimary,
                         maxLines = 1,
@@ -371,13 +302,25 @@ fun EbookReaderScreen(
                 IconButton(onClick = {
                     viewModel.addBookmark(ebookId, currentUnit, 0, "Sayfa / Bölüm ${currentUnit + 1}")
                 }) {
-                    Icon(Icons.Outlined.BookmarkAdd, contentDescription = "Yer imi", tint = NocturneColors.SecondaryAccent)
+                    Icon(
+                        Icons.Outlined.BookmarkAdd,
+                        contentDescription = "Yer imi",
+                        tint = NocturneColors.SecondaryAccent
+                    )
                 }
                 IconButton(onClick = { showTocSheet = true }) {
-                    Icon(Icons.AutoMirrored.Outlined.Toc, contentDescription = "İçindekiler", tint = NocturneColors.SecondaryAccent)
+                    Icon(
+                        Icons.AutoMirrored.Outlined.Toc,
+                        contentDescription = "İçindekiler",
+                        tint = NocturneColors.SecondaryAccent
+                    )
                 }
                 IconButton(onClick = { showAaSheet = true }) {
-                    Icon(Icons.Outlined.FormatSize, contentDescription = "Okuma Seçenekleri", tint = NocturneColors.SecondaryAccent)
+                    Icon(
+                        Icons.Outlined.FormatSize,
+                        contentDescription = "Okuma Seçenekleri",
+                        tint = NocturneColors.SecondaryAccent
+                    )
                 }
             }
         }
@@ -392,14 +335,14 @@ fun EbookReaderScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(NocturneColors.Surface.copy(alpha = 0.96f))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .height(BottomBarHeight)
+                    .background(NocturneColors.Surface)
+                    .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = { navigateToUnit(currentUnit - 1) },
+                    onClick = { viewModel.setReaderUnit(ebookId, currentUnit - 1) },
                     enabled = currentUnit > 0
                 ) {
                     Icon(
@@ -415,10 +358,10 @@ fun EbookReaderScreen(
                     modifier = Modifier
                         .clip(NocturneShapes.Pill)
                         .clickable { showGoToPageDialog = true }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                 )
                 IconButton(
-                    onClick = { navigateToUnit(currentUnit + 1) },
+                    onClick = { viewModel.setReaderUnit(ebookId, currentUnit + 1) },
                     enabled = currentUnit < totalUnits - 1
                 ) {
                     Icon(
@@ -446,14 +389,14 @@ fun EbookReaderScreen(
     }
 
     if (showTocSheet) {
-        val tocItems = parsedEpub?.toc ?: (0 until totalUnits).map {
+        val tocItems = session?.parsedEpub?.toc ?: (0 until totalUnits).map {
             EpubSecurityParser.TocItem("Sayfa ${it + 1}", it)
         }
         TocAndBookmarksSheet(
             toc = tocItems,
             bookmarks = bookmarks,
             onJump = { unit ->
-                navigateToUnit(unit)
+                viewModel.setReaderUnit(ebookId, unit)
                 showTocSheet = false
             },
             onDeleteBookmark = { viewModel.deleteBookmark(it) },
@@ -462,7 +405,7 @@ fun EbookReaderScreen(
     }
 
     if (showGoToPageDialog) {
-        var pageInput by remember { mutableStateOf((currentUnit + 1).toString()) }
+        var pageInput by remember(currentUnit) { mutableStateOf((currentUnit + 1).toString()) }
         AlertDialog(
             onDismissRequest = { showGoToPageDialog = false },
             containerColor = NocturneColors.Surface,
@@ -478,7 +421,7 @@ fun EbookReaderScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val target = (pageInput.toIntOrNull() ?: (currentUnit + 1)) - 1
-                    navigateToUnit(target)
+                    viewModel.setReaderUnit(ebookId, target)
                     showGoToPageDialog = false
                 }) {
                     Text("Git", color = NocturneColors.SecondaryAccent)
@@ -493,154 +436,364 @@ fun EbookReaderScreen(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-@Suppress("DEPRECATION")
 @Composable
-private fun HardenedEpubWebView(
+private fun ComposeEpubReaderContent(
     parsed: EpubSecurityParser.ParsedEbook,
-    chapterIndex: Int,
+    currentChapter: Int,
     prefs: UserPreferences,
+    bgColor: Color,
+    fgColor: Color,
+    topInset: Dp,
+    bottomInset: Dp,
+    onChapterChanged: (Int) -> Unit,
     onToggleBars: () -> Unit
 ) {
-    val context = LocalContext.current
-    val html = remember(
-        parsed,
-        chapterIndex,
-        prefs.readerTheme,
-        prefs.readerFontType,
-        prefs.readerFontSizeSp,
-        prefs.readerLineHeightMultiplier,
-        prefs.readerMarginDp
+    val chapterCount = parsed.spinePaths.size.coerceAtLeast(1)
+    var pinchScale by remember { mutableFloatStateOf(1f) }
+    val family = if (prefs.readerFontType == ReaderFontType.SANS) InterFontFamily else MerriweatherFontFamily
+    val effectiveSizeSp = (prefs.readerFontSizeSp * pinchScale).coerceIn(12f, 42f)
+    val baseBodyStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontFamily = family,
+        fontSize = effectiveSizeSp.sp,
+        lineHeight = (effectiveSizeSp * prefs.readerLineHeightMultiplier).sp,
+        color = fgColor
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onToggleBars() })
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.count { it.pressed } >= 2) {
+                            val zoom = event.calculateZoom()
+                            pinchScale = (pinchScale * zoom).coerceIn(0.75f, 2.5f)
+                            event.changes.forEach { it.consume() }
+                        }
+                        if (event.changes.none { it.pressed }) break
+                    }
+                }
+            }
     ) {
-        EpubSecurityParser.buildStyledChapterHtml(
-            parsed = parsed,
-            chapterIndex = chapterIndex,
-            theme = prefs.readerTheme,
-            fontType = prefs.readerFontType,
-            fontSizeSp = prefs.readerFontSizeSp,
-            lineHeight = prefs.readerLineHeightMultiplier,
-            marginDp = prefs.readerMarginDp
-        )
-    }
+        if (prefs.readerContinuousScroll) {
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = currentChapter.coerceIn(0, chapterCount - 1)
+            )
+            var lastReportedChapter by remember { mutableIntStateOf(currentChapter) }
 
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.apply {
-                    javaScriptEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    // Must allow Chromium to dispatch https://readmc.local/* to shouldInterceptRequest;
-                    // external hosts are blocked in shouldInterceptRequest + manifest has zero INTERNET permission.
-                    blockNetworkLoads = false
-                    blockNetworkImage = false
-                    loadsImagesAutomatically = true
-                    domStorageEnabled = false
-                    databaseEnabled = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    setSupportZoom(true)
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
+            LaunchedEffect(currentChapter) {
+                val safe = currentChapter.coerceIn(0, chapterCount - 1)
+                if (safe != lastReportedChapter) {
+                    lastReportedChapter = safe
+                    listState.scrollToItem(safe)
                 }
-                val tapDetector = GestureDetector(
-                    ctx,
-                    object : GestureDetector.SimpleOnGestureListener() {
-                        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                            onToggleBars()
-                            return false
+            }
+            LaunchedEffect(listState) {
+                snapshotFlow { listState.firstVisibleItemIndex }
+                    .distinctUntilChanged()
+                    .collect { idx ->
+                        lastReportedChapter = idx
+                        onChapterChanged(idx)
+                    }
+            }
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = topInset + 12.dp,
+                    bottom = bottomInset + 16.dp,
+                    start = prefs.readerMarginDp.dp,
+                    end = prefs.readerMarginDp.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                itemsIndexed(parsed.spinePaths) { idx, _ ->
+                    val blocks = remember(parsed, idx) {
+                        EpubComposeParser.parseChapterBlocks(parsed, idx)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        blocks.forEach { block ->
+                            EpubBlockView(
+                                block = block,
+                                entries = parsed.entries,
+                                bodyStyle = baseBodyStyle,
+                                baseFontSizeSp = effectiveSizeSp,
+                                accentColor = NocturneColors.PrimaryAccent,
+                                dividerColor = fgColor.copy(alpha = 0.2f),
+                                isCoverOnly = false
+                            )
+                        }
+                        if (idx < chapterCount - 1) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider(color = fgColor.copy(alpha = 0.18f))
                         }
                     }
-                )
-                setOnTouchListener { _, event ->
-                    tapDetector.onTouchEvent(event)
-                    false
                 }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean {
-                        return true
-                    }
+            }
+        } else {
+            val pagerState = rememberPagerState(
+                initialPage = currentChapter.coerceIn(0, chapterCount - 1),
+                pageCount = { chapterCount }
+            )
+            var lastReportedChapter by remember { mutableIntStateOf(pagerState.settledPage) }
 
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): WebResourceResponse {
-                        val url = request?.url ?: return forbiddenResponse()
-                        if (url.host != EpubSecurityParser.VIRTUAL_HOST) {
-                            return forbiddenResponse()
-                        }
-                        val rawPath = url.path?.trimStart('/') ?: return forbiddenResponse()
-                        if (rawPath == "__fonts/inter.ttf") {
-                            return WebResourceResponse("font/ttf", null, context.resources.openRawResource(R.font.inter_variable))
-                        }
-                        if (rawPath == "__fonts/merriweather.ttf") {
-                            return WebResourceResponse("font/ttf", null, context.resources.openRawResource(R.font.merriweather_variable))
-                        }
-                        val normalized = try {
-                            EpubSecurityParser.resolveRelativePath("", rawPath)
-                        } catch (_: Exception) {
-                            return forbiddenResponse()
-                        }
-                        val entryBytes = EpubSecurityParser.findEntryBytes(parsed.entries, normalized)
-                            ?: return forbiddenResponse()
-                        return WebResourceResponse(
-                            EpubSecurityParser.guessMimeType(normalized),
-                            "UTF-8",
-                            ByteArrayInputStream(entryBytes)
+            LaunchedEffect(currentChapter) {
+                val safe = currentChapter.coerceIn(0, chapterCount - 1)
+                if (safe != lastReportedChapter && safe != pagerState.settledPage) {
+                    lastReportedChapter = safe
+                    pagerState.scrollToPage(safe)
+                }
+            }
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage }
+                    .distinctUntilChanged()
+                    .collect { page ->
+                        lastReportedChapter = page
+                        onChapterChanged(page)
+                    }
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { chapterIdx ->
+                val blocks = remember(parsed, chapterIdx) {
+                    EpubComposeParser.parseChapterBlocks(parsed, chapterIdx)
+                }
+                if (blocks.size == 1 && blocks[0] is EpubComposeParser.EpubRenderBlock.Image) {
+                    val imgBlock = blocks[0] as EpubComposeParser.EpubRenderBlock.Image
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                top = topInset + 8.dp,
+                                bottom = bottomInset + 8.dp,
+                                start = prefs.readerMarginDp.dp,
+                                end = prefs.readerMarginDp.dp
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EpubBlockImage(
+                            entries = parsed.entries,
+                            entryPath = imgBlock.entryPath,
+                            altText = imgBlock.altText,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = topInset + 12.dp,
+                            bottom = bottomInset + 16.dp,
+                            start = prefs.readerMarginDp.dp,
+                            end = prefs.readerMarginDp.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                    ) {
+                        if (blocks.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "Bu bölümde görüntülenecek içerik yok.",
+                                    style = baseBodyStyle,
+                                    color = fgColor.copy(alpha = 0.7f),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        } else {
+                            itemsIndexed(blocks) { _, block ->
+                                EpubBlockView(
+                                    block = block,
+                                    entries = parsed.entries,
+                                    bodyStyle = baseBodyStyle,
+                                    baseFontSizeSp = effectiveSizeSp,
+                                    accentColor = NocturneColors.PrimaryAccent,
+                                    dividerColor = fgColor.copy(alpha = 0.2f),
+                                    isCoverOnly = false
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        },
-        update = { webView ->
-            val chapterPath = parsed.spinePaths[chapterIndex.coerceIn(0, parsed.spinePaths.lastIndex)]
-            val chapterDir = chapterPath.substringBeforeLast('/', "")
-            val baseUrl = if (chapterDir.isEmpty()) {
-                "${EpubSecurityParser.VIRTUAL_ORIGIN}/"
-            } else {
-                "${EpubSecurityParser.VIRTUAL_ORIGIN}/$chapterDir/"
-            }
-            webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
         }
-    )
+    }
 }
 
-private fun forbiddenResponse(): WebResourceResponse =
-    WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+@Composable
+private fun EpubBlockView(
+    block: EpubComposeParser.EpubRenderBlock,
+    entries: Map<String, ByteArray>,
+    bodyStyle: androidx.compose.ui.text.TextStyle,
+    baseFontSizeSp: Float,
+    accentColor: Color,
+    dividerColor: Color,
+    isCoverOnly: Boolean
+) {
+    when (block) {
+        is EpubComposeParser.EpubRenderBlock.Heading -> {
+            val scale = when (block.level) {
+                1 -> 1.48f
+                2 -> 1.32f
+                3 -> 1.18f
+                else -> 1.08f
+            }
+            Text(
+                text = block.text,
+                style = bodyStyle.copy(
+                    fontSize = (baseFontSizeSp * scale).sp,
+                    lineHeight = (baseFontSizeSp * scale * 1.25f).sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp)
+            )
+        }
+        is EpubComposeParser.EpubRenderBlock.Paragraph -> {
+            Text(
+                text = block.text,
+                style = bodyStyle,
+                textAlign = if (block.isCentered) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        is EpubComposeParser.EpubRenderBlock.Quote -> {
+            Text(
+                text = block.text,
+                style = bodyStyle.copy(
+                    fontStyle = FontStyle.Italic,
+                    color = bodyStyle.color.copy(alpha = 0.88f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .drawBehind {
+                        drawLine(
+                            color = accentColor,
+                            start = Offset(0f, 0f),
+                            end = Offset(0f, size.height),
+                            strokeWidth = 3.dp.toPx()
+                        )
+                    }
+                    .padding(start = 14.dp)
+            )
+        }
+        is EpubComposeParser.EpubRenderBlock.ListItem -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(text = block.marker, style = bodyStyle)
+                Text(text = block.text, style = bodyStyle, modifier = Modifier.weight(1f))
+            }
+        }
+        is EpubComposeParser.EpubRenderBlock.Image -> {
+            EpubBlockImage(
+                entries = entries,
+                entryPath = block.entryPath,
+                altText = block.altText,
+                contentScale = if (isCoverOnly) ContentScale.Fit else ContentScale.FillWidth,
+                modifier = if (isCoverOnly) Modifier.fillMaxSize() else Modifier.fillMaxWidth()
+            )
+        }
+        EpubComposeParser.EpubRenderBlock.Divider -> {
+            HorizontalDivider(
+                color = dividerColor,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpubBlockImage(
+    entries: Map<String, ByteArray>,
+    entryPath: String,
+    altText: String?,
+    contentScale: ContentScale,
+    modifier: Modifier = Modifier
+) {
+    var bitmap by remember(entryPath) { mutableStateOf<Bitmap?>(null) }
+    var attempted by remember(entryPath) { mutableStateOf(false) }
+
+    LaunchedEffect(entryPath) {
+        bitmap = EpubComposeParser.decodeArchiveImage(entries, entryPath)
+        attempted = true
+    }
+
+    val bmp = bitmap
+    if (bmp != null && !bmp.isRecycled) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = altText ?: "Kitap görseli",
+            contentScale = contentScale,
+            modifier = modifier.clip(NocturneShapes.Cover)
+        )
+    } else if (!attempted) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = NocturneColors.PrimaryAccent)
+        }
+    }
+}
 
 @Composable
 private fun PdfReaderContent(
     reader: SafePdfReader,
     currentPage: Int,
     continuousScroll: Boolean,
+    topInset: Dp,
+    bottomInset: Dp,
+    onPageChanged: (Int) -> Unit,
     onToggleBars: () -> Unit
 ) {
     val config = LocalConfiguration.current
-    val density = config.densityDpi / 160f
-    val targetWidthPx = (config.screenWidthDp * density).toInt().coerceIn(480, 1440)
+    val density = LocalDensity.current
+    val screenWidthPx = with(density) { config.screenWidthDp.dp.toPx() }
+    val targetWidthPx = (screenWidthPx * 1.35f).toInt().coerceIn(900, 1600)
 
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
 
-    Box(
+    LaunchedEffect(currentPage, continuousScroll) {
+        if (!continuousScroll) {
+            zoomScale = 1f
+            panX = 0f
+            panY = 0f
+        }
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .padding(top = topInset, bottom = bottomInset)
+            .clipToBounds()
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onToggleBars() },
                     onDoubleTap = {
-                        if (scale > 1.1f) {
-                            scale = 1f
-                            offsetX = 0f
-                            offsetY = 0f
+                        if (zoomScale > 1.1f) {
+                            zoomScale = 1f
+                            panX = 0f
+                            panY = 0f
                         } else {
-                            scale = 2f
+                            zoomScale = 2.2f
                         }
                     }
                 )
@@ -650,20 +803,23 @@ private fun PdfReaderContent(
                     while (true) {
                         val event = awaitPointerEvent()
                         val pointerCount = event.changes.count { it.pressed }
-                        if (pointerCount >= 2 || scale > 1.02f) {
+                        if (pointerCount >= 2 || zoomScale > 1.02f) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
-                            val newScale = (scale * zoomChange).coerceIn(1f, 4f)
-                            scale = newScale
-                            if (newScale > 1f) {
-                                offsetX += panChange.x
-                                offsetY += panChange.y
+                            val newScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                            zoomScale = newScale
+                            if (newScale > 1.02f) {
+                                val maxOffsetX = size.width * (newScale - 1f) * 0.5f
+                                val maxOffsetY = size.height * (newScale - 1f) * 0.5f
+                                panX = (panX + panChange.x).coerceIn(-maxOffsetX, maxOffsetX)
+                                panY = (panY + panChange.y).coerceIn(-maxOffsetY, maxOffsetY)
+                                if (pointerCount >= 2 || abs(panChange.x) > 1f || abs(panChange.y) > 1f) {
+                                    event.changes.forEach { it.consume() }
+                                }
                             } else {
-                                offsetX = 0f
-                                offsetY = 0f
-                            }
-                            if (pointerCount >= 2) {
-                                event.changes.forEach { it.consume() }
+                                zoomScale = 1f
+                                panX = 0f
+                                panY = 0f
                             }
                         }
                         if (event.changes.none { it.pressed }) break
@@ -671,29 +827,98 @@ private fun PdfReaderContent(
                 }
             }
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offsetX
-                translationY = offsetY
+                scaleX = zoomScale
+                scaleY = zoomScale
+                translationX = panX
+                translationY = panY
             }
     ) {
         if (continuousScroll) {
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = currentPage.coerceIn(0, (reader.pageCount - 1).coerceAtLeast(0))
+            )
+            var lastReportedPage by remember { mutableIntStateOf(currentPage) }
+
+            LaunchedEffect(currentPage) {
+                val safe = currentPage.coerceIn(0, (reader.pageCount - 1).coerceAtLeast(0))
+                if (safe != lastReportedPage) {
+                    lastReportedPage = safe
+                    listState.scrollToItem(safe)
+                }
+            }
+            LaunchedEffect(listState) {
+                snapshotFlow { listState.firstVisibleItemIndex }
+                    .distinctUntilChanged()
+                    .collect { idx ->
+                        lastReportedPage = idx
+                        onPageChanged(idx)
+                    }
+            }
+
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(
+                    top = 8.dp,
+                    bottom = 12.dp,
+                    start = 6.dp,
+                    end = 6.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 items(reader.pageCount) { pageIdx ->
-                    PdfSinglePageImage(reader, pageIdx, targetWidthPx)
+                    PdfSinglePageImage(
+                        reader = reader,
+                        pageIndex = pageIdx,
+                        targetWidthPx = targetWidthPx,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                PdfSinglePageImage(reader, currentPage, targetWidthPx)
+            val pagerState = rememberPagerState(
+                initialPage = currentPage.coerceIn(0, (reader.pageCount - 1).coerceAtLeast(0)),
+                pageCount = { reader.pageCount }
+            )
+            var lastReportedPage by remember { mutableIntStateOf(pagerState.settledPage) }
+
+            LaunchedEffect(currentPage) {
+                val safe = currentPage.coerceIn(0, (reader.pageCount - 1).coerceAtLeast(0))
+                if (safe != lastReportedPage && safe != pagerState.settledPage) {
+                    lastReportedPage = safe
+                    pagerState.scrollToPage(safe)
+                }
+            }
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage }
+                    .distinctUntilChanged()
+                    .collect { page ->
+                        lastReportedPage = page
+                        onPageChanged(page)
+                    }
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = zoomScale <= 1.02f,
+                modifier = Modifier.fillMaxSize()
+            ) { pageIdx ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PdfSinglePageImage(
+                        reader = reader,
+                        pageIndex = pageIdx,
+                        targetWidthPx = targetWidthPx,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
     }
@@ -703,28 +928,50 @@ private fun PdfReaderContent(
 private fun PdfSinglePageImage(
     reader: SafePdfReader,
     pageIndex: Int,
-    targetWidthPx: Int
+    targetWidthPx: Int,
+    contentScale: ContentScale,
+    modifier: Modifier = Modifier
 ) {
     var bmp by remember(reader, pageIndex) { mutableStateOf<Bitmap?>(null) }
+    var failed by remember(reader, pageIndex) { mutableStateOf(false) }
+
     LaunchedEffect(reader, pageIndex) {
-        bmp = reader.renderPage(pageIndex, targetWidthPx)
+        failed = false
+        val rendered = reader.renderPage(pageIndex, targetWidthPx)
+        bmp = rendered
+        failed = rendered == null
     }
+
     val loaded = bmp
-    if (loaded != null && !loaded.isRecycled) {
-        Image(
-            bitmap = loaded.asImageBitmap(),
-            contentDescription = "Sayfa ${pageIndex + 1}",
-            contentScale = ContentScale.FillWidth,
-            modifier = Modifier.fillMaxWidth()
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(360.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator(color = NocturneColors.PrimaryAccent)
+    when {
+        loaded != null && !loaded.isRecycled -> {
+            Image(
+                bitmap = loaded.asImageBitmap(),
+                contentDescription = "Sayfa ${pageIndex + 1}",
+                contentScale = contentScale,
+                alignment = Alignment.Center,
+                modifier = modifier
+            )
+        }
+        failed -> {
+            Box(
+                modifier = modifier.heightIn(min = 240.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Sayfa ${pageIndex + 1} oluşturulamadı",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = NocturneColors.TextMuted
+                )
+            }
+        }
+        else -> {
+            Box(
+                modifier = modifier.heightIn(min = 320.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = NocturneColors.PrimaryAccent)
+            }
         }
     }
 }
@@ -736,8 +983,12 @@ private fun TxtReaderContent(
     prefs: UserPreferences,
     bgColor: Color,
     fgColor: Color,
+    topInset: Dp,
+    bottomInset: Dp,
+    onPageChanged: (Int) -> Unit,
     onToggleBars: () -> Unit
 ) {
+    val safePages = pages.ifEmpty { listOf("") }
     var pinchScale by remember { mutableFloatStateOf(1f) }
     val family = if (prefs.readerFontType == ReaderFontType.SANS) InterFontFamily else MerriweatherFontFamily
     val effectiveSizeSp = (prefs.readerFontSizeSp * pinchScale).coerceIn(11f, 44f)
@@ -770,25 +1021,83 @@ private fun TxtReaderContent(
             }
     ) {
         if (prefs.readerContinuousScroll) {
+            val listState = rememberLazyListState(
+                initialFirstVisibleItemIndex = currentPage.coerceIn(0, safePages.lastIndex)
+            )
+            var lastReportedPage by remember { mutableIntStateOf(currentPage) }
+
+            LaunchedEffect(currentPage) {
+                val safe = currentPage.coerceIn(0, safePages.lastIndex)
+                if (safe != lastReportedPage) {
+                    lastReportedPage = safe
+                    listState.scrollToItem(safe)
+                }
+            }
+            LaunchedEffect(listState) {
+                snapshotFlow { listState.firstVisibleItemIndex }
+                    .distinctUntilChanged()
+                    .collect { idx ->
+                        lastReportedPage = idx
+                        onPageChanged(idx)
+                    }
+            }
+
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = prefs.readerMarginDp.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = topInset + 12.dp,
+                    bottom = bottomInset + 16.dp,
+                    start = prefs.readerMarginDp.dp,
+                    end = prefs.readerMarginDp.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
             ) {
-                itemsIndexed(pages) { _, chunk ->
+                itemsIndexed(safePages) { _, chunk ->
                     Text(text = chunk, style = style)
                 }
             }
         } else {
-            val text = pages.getOrElse(currentPage) { "" }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = prefs.readerMarginDp.dp, vertical = 16.dp)
-            ) {
-                Text(text = text, style = style)
+            val pagerState = rememberPagerState(
+                initialPage = currentPage.coerceIn(0, safePages.lastIndex),
+                pageCount = { safePages.size }
+            )
+            var lastReportedPage by remember { mutableIntStateOf(pagerState.settledPage) }
+
+            LaunchedEffect(currentPage) {
+                val safe = currentPage.coerceIn(0, safePages.lastIndex)
+                if (safe != lastReportedPage && safe != pagerState.settledPage) {
+                    lastReportedPage = safe
+                    pagerState.scrollToPage(safe)
+                }
+            }
+            LaunchedEffect(pagerState) {
+                snapshotFlow { pagerState.settledPage }
+                    .distinctUntilChanged()
+                    .collect { page ->
+                        lastReportedPage = page
+                        onPageChanged(page)
+                    }
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { pageIdx ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = topInset + 12.dp,
+                        bottom = bottomInset + 16.dp,
+                        start = prefs.readerMarginDp.dp,
+                        end = prefs.readerMarginDp.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                ) {
+                    item {
+                        Text(text = safePages[pageIdx], style = style)
+                    }
+                }
             }
         }
     }
@@ -852,15 +1161,24 @@ private fun ReaderOptionsSheet(
                 value = prefs.readerFontSizeSp.toFloat(),
                 onValueChange = { onFontSizeChange(it.toInt()) },
                 valueRange = 12f..30f,
-                colors = SliderDefaults.colors(thumbColor = NocturneColors.SecondaryAccent, activeTrackColor = NocturneColors.PrimaryAccent)
+                colors = SliderDefaults.colors(
+                    thumbColor = NocturneColors.SecondaryAccent,
+                    activeTrackColor = NocturneColors.PrimaryAccent
+                )
             )
 
-            Text("Satır Aralığı: ${String.format(java.util.Locale.US, "%.1fx", prefs.readerLineHeightMultiplier)}", style = NocturneTextStyles.CounterTabular)
+            Text(
+                text = "Satır Aralığı: ${String.format(java.util.Locale.US, "%.1fx", prefs.readerLineHeightMultiplier)}",
+                style = NocturneTextStyles.CounterTabular
+            )
             Slider(
                 value = prefs.readerLineHeightMultiplier,
                 onValueChange = { onLineHeightChange((Math.round(it * 10f) / 10f)) },
                 valueRange = 1.2f..2.2f,
-                colors = SliderDefaults.colors(thumbColor = NocturneColors.SecondaryAccent, activeTrackColor = NocturneColors.PrimaryAccent)
+                colors = SliderDefaults.colors(
+                    thumbColor = NocturneColors.SecondaryAccent,
+                    activeTrackColor = NocturneColors.PrimaryAccent
+                )
             )
 
             Text("Kenar Boşluğu: ${prefs.readerMarginDp} dp", style = NocturneTextStyles.CounterTabular)
@@ -868,18 +1186,28 @@ private fun ReaderOptionsSheet(
                 value = prefs.readerMarginDp.toFloat(),
                 onValueChange = { onMarginChange(it.toInt()) },
                 valueRange = 8f..36f,
-                colors = SliderDefaults.colors(thumbColor = NocturneColors.SecondaryAccent, activeTrackColor = NocturneColors.PrimaryAccent)
+                colors = SliderDefaults.colors(
+                    thumbColor = NocturneColors.SecondaryAccent,
+                    activeTrackColor = NocturneColors.PrimaryAccent
+                )
             )
 
             Text(
-                text = if (prefs.readerBrightness < 0f) "Parlaklık: Sistem" else "Parlaklık: %${(prefs.readerBrightness * 100).toInt()}",
+                text = if (prefs.readerBrightness < 0f) {
+                    "Parlaklık: Sistem"
+                } else {
+                    "Parlaklık: %${(prefs.readerBrightness * 100).toInt()}"
+                },
                 style = NocturneTextStyles.CounterTabular
             )
             Slider(
                 value = if (prefs.readerBrightness < 0f) 0.5f else prefs.readerBrightness,
                 onValueChange = { onBrightnessChange(it) },
                 valueRange = 0.05f..1.0f,
-                colors = SliderDefaults.colors(thumbColor = NocturneColors.SecondaryAccent, activeTrackColor = NocturneColors.PrimaryAccent)
+                colors = SliderDefaults.colors(
+                    thumbColor = NocturneColors.SecondaryAccent,
+                    activeTrackColor = NocturneColors.PrimaryAccent
+                )
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -902,7 +1230,11 @@ private fun ThemeChip(label: String, selected: Boolean, modifier: Modifier = Mod
         modifier = modifier
             .clip(NocturneShapes.Pill)
             .background(if (selected) NocturneColors.PrimaryAccent else NocturneColors.SurfaceContainerHigh)
-            .border(1.dp, if (selected) NocturneColors.SecondaryAccent else NocturneColors.DividerSubtle, NocturneShapes.Pill)
+            .border(
+                width = 1.dp,
+                color = if (selected) NocturneColors.SecondaryAccent else NocturneColors.DividerSubtle,
+                shape = NocturneShapes.Pill
+            )
             .clickable(onClick = onClick)
             .padding(vertical = 10.dp, horizontal = 8.dp),
         contentAlignment = Alignment.Center
@@ -937,7 +1269,11 @@ private fun TocAndBookmarksSheet(
         scrimColor = NocturneColors.ModalScrim
     ) {
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-            TabRow(selectedTabIndex = tab, containerColor = NocturneColors.Surface, contentColor = NocturneColors.SecondaryAccent) {
+            TabRow(
+                selectedTabIndex = tab,
+                containerColor = NocturneColors.Surface,
+                contentColor = NocturneColors.SecondaryAccent
+            ) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("İçindekiler (${toc.size})") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Yer İmleri (${bookmarks.size})") })
             }
@@ -958,7 +1294,11 @@ private fun TocAndBookmarksSheet(
                                 .clickable { onJump(item.chapterIndex) }
                                 .padding(12.dp)
                         ) {
-                            Text(item.title, style = MaterialTheme.typography.bodyMedium, color = NocturneColors.TextPrimary)
+                            Text(
+                                item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = NocturneColors.TextPrimary
+                            )
                         }
                     }
                 } else {
@@ -978,7 +1318,11 @@ private fun TocAndBookmarksSheet(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = { onDeleteBookmark(bm.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Sil", tint = NocturneColors.ErrorCoral)
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Sil",
+                                    tint = NocturneColors.ErrorCoral
+                                )
                             }
                         }
                     }
