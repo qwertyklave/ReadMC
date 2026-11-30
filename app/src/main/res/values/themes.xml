@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ReadMC" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nocturne_background</item>
+        <item name="android:statusBarColor">@color/nocturne_surface_deep</item>
+        <item name="android:navigationBarColor">@color/nocturne_surface</item>
+    </style>
+    <color name="nocturne_background">#092328</color>
+    <color name="nocturne_surface_deep">#00161B</color>
+    <color name="nocturne_surface">#12544F</color>
+</resources>

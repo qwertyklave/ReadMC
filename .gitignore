@@ -1,0 +1,23 @@
+# Secrets & local machine config (NEVER commit)
+local.properties
+*.jks
+*.keystore
+*.p12
+keystore.properties
+.env
+.env.*
+*secret*
+*api_key*
+
+# Build & Gradle artifacts
+.gradle/
+build/
+app/build/
+.cxx/
+captures/
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

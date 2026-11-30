@@ -1,0 +1,104 @@
+# ReadMC
+
+Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı modern Android **sesli kitap oynatıcısı** ve **e-kitap okuyucusu**.
+
+- **Paket Kimliği (`applicationId`):** `io.github.qwertyklave.readmc`
+- **Minimum Android Sürümü:** Android 8.0 (API 26)
+- **Hedef / Derleme SDK:** Android 15 (API 35)
+- **Tasarım Sistemi:** Nocturne Audio & Reader (`#092328` zemin, `#12544F` yüzey, `#2A835F` ana vurgu, `#8BBB92` açık vurgu)
+- **Gömülü Fontlar:** `Inter` ve `Merriweather` (OFL, APK içine gömülü; indirilebilir font yok)
+
+---
+
+## Öne Çıkan Özellikler
+
+### Sesli Kitap Motoru (Media3 / ExoPlayer)
+- **Klasör → Kitap → Ses Parçaları Hiyerarşisi:** Bütün sesli kitaplar mantıksal klasörler altında düzenlenir. Her klasör kendi kitap sırasını ve kaldığı oynatma konumunu diğer klasörlerden tamamen bağımsız olarak saklar.
+- **Çok Parçalı Kitaplar:** SAF üzerinden seçilen birden fazla ses dosyası ayrı kitaplar olarak veya tek bir kitabın sıralı parçaları halinde birleştirilerek eklenebilir (`MP3, M4A, M4B, AAC, WAV, FLAC, OGG, OPUS`).
+- **Canlı Sıralama:** Klasör içi kitap sırası sürükle-bırak ile değiştirilir, Room'da kalıcı tutulur ve çalma sırasında Media3 listesi pozisyon bozulmadan güncellenir.
+- **Akıllı Pozisyon Kaydı:** Oynatma sırasında ~1 saniyelik kontrollü IO checkpoint + duraklatma, sarma, parça/kitap değişimi, arka plan, ses odağı kaybı ve servis kapanışında anlık veritabanı kaydı.
+- **Oynatma Kontrolleri:** `0.5x–3.0x` hız ayarı, `10/15/30 sn` geri/ileri sarma, `5/10/15/30/45/60 dk` ve `Kitap bitince` uyku zamanlayıcısı, yer imleri, kilit ekranı ve bildirim kontrolleri.
+
+### E-Kitap Okuyucu
+- **Desteklenen Formatlar:** `EPUB`, `PDF` (platform `PdfRenderer`), `TXT`.
+- **Okuma Seçenekleri (`Aa`):** 4 tema (`Gece Yeşili #092328`, `Siyah #000000`, `Sepya`, `Beyaz`), `Sans (Inter)` / `Serif (Merriweather)`, yazı boyutu, satır aralığı, kenar boşluğu, parlaklık, sayfa sayfa veya sürekli kaydırma, içindekiler ve yer imleri.
+
+---
+
+## Güvenlik Modeli
+
+ReadMC, kullanıcı dosyalarına erişen ve Google Play dışında GitHub Releases üzerinden dağıtılan bir uygulama olarak **en az yetki**, **sıfır ağ** ve **güvenilmez girdi koruması** ilkeleriyle geliştirilmiştir:
+
+### 1. İzin Listesi (Tam ve Kapalı)
+Uygulama yalnızca aşağıdaki 4 Android sistem iznini ister:
+- `android.permission.FOREGROUND_SERVICE`
+- `android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK`
+- `android.permission.POST_NOTIFICATIONS`
+- `android.permission.WAKE_LOCK`
+
+Ek olarak, `androidx.core` tarafından Android 8–12 (API 26–32) cihazlarda uygulama-içi dinamik broadcast alıcılarını dış uygulamalardan korumak için yalnızca aynı imzaya açık (`protectionLevel="signature"`) özel izin tanımlanır:
+- `io.github.qwertyklave.readmc.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`
+
+`INTERNET`, `ACCESS_NETWORK_STATE`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `MANAGE_EXTERNAL_STORAGE`, `READ_MEDIA_AUDIO`, `READ_MEDIA_IMAGES` izinleri **kesinlikle yoktur** ve `INTERNET` / `ACCESS_NETWORK_STATE` derleme sırasında `tools:node="remove"` + otomatik Gradle manifest denetimi (`verifyMergedManifestRelease`) ile engellenir.
+
+### 2. Sıfır Ağ Garantisi
+- Hiçbir sunucuya, analitik/telemetri servisine, reklam SDK'sına veya bulut veritabanına bağlanmaz.
+- Ağ kodu içeren kütüphane (`OkHttp`, `Retrofit`, `Firebase`, `Coil-network` vb.) içermez (`verifyNoNetworkLibraries` kapısı ile denetlenir).
+- `usesCleartextTraffic="false"` ve boş güven çapalı `network_security_config.xml` kullanır.
+
+### 3. Dosya Erişim Modeli
+- Yalnızca Android **Storage Access Framework (SAF)** sistem dosya seçicisi (`OpenMultipleDocuments`) ile kullanıcının açıkça seçtiği dosyalara okuma izni (`FLAG_GRANT_READ_URI_PERMISSION`) alır.
+- Arka plan taraması veya klasör ağacı (`OpenDocumentTree`) izni kullanılmaz.
+- Orijinal kullanıcı dosyaları hiçbir koşulda değiştirilmez veya silinmez.
+- İsteğe bağlı *Uygulamaya Kopyala* modu ana thread dışında UUID hedefli dosya adıyla kopyalar (path traversal engelli).
+
+### 4. Güvenilmez Dosya Koruması
+- **EPUB (ZIP):** Zip-slip yol geçişi koruması, gerçek açılmış bayt sayımı ile zip-bomb sınırı, DTD/harici varlık kapalı XXE korumalı XML ayrıştırıcı; JavaScript, dosya/ağ erişimi ve dış linkleri kapalı sertleştirilmiş `WebView` (`shouldInterceptRequest`).
+- **PDF & TXT:** Platform `PdfRenderer` ve OOM korumalı sayfa bitmap önbelleği; boyut sınırlı TXT okuyucu.
+
+---
+
+## Güncellemede Veri Kalıcılığı
+
+- Tüm release sürümleri aynı `applicationId` (`io.github.qwertyklave.readmc`) ve aynı release imzalama anahtarıyla üretilir.
+- Room veritabanında `exportSchema=true` zorunludur (`app/schemas/` altında saklanır); `fallbackToDestructiveMigration` derleme kapısı (`verifyNoDestructiveMigration`) tarafından engellenir.
+- Her migration öncesinde son 2 veritabanı anlık yedeği otomatik alınır ve hata durumunda sessiz sıfırlama yerine yedekten kurtarma yapılır.
+- **Kullanıcı Kontrollü Yedek:** *Ayarlar → Kitaplığı Yedekle / Yedekten Geri Yükle / Eksik Dosyaları Yeniden Bağla* ile SAF üzerinden doğrulanmış JSON yedeği alınabilir.
+
+> **Önemli Not:** Uygulamayı cihazdan **kaldırırsanız** uygulama içi kayıtlar silinir. Yeni sürüm APK'yı eskisinin **üstüne kurduğunuzda** tüm klasörler, kitap sıraları, kaldığınız yerler ve ayarlar korunur.
+
+---
+
+## Kurulum ve APK Doğrulama
+
+[GitHub Releases](https://github.com/qwertyklave/ReadMC/releases) sayfasından `ReadMC-v1.0.0-release.apk` dosyasını indirip kurmadan önce izinlerini, dosya bütünlüğünü ve imzasını doğrulayabilirsiniz:
+
+### İzin Kontrolü
+```bash
+aapt2 dump permissions ReadMC-v1.0.0-release.apk
+```
+
+### İmza Doğrulama
+```bash
+apksigner verify --verbose --print-certs ReadMC-v1.0.0-release.apk
+```
+
+Resmî ReadMC release imzası **SHA-256** sertifika parmak izi:
+```text
+C0:99:FB:53:C7:25:41:00:D0:98:88:A9:E9:91:A0:33:7E:2E:52:DE:79:8D:8C:DB:E4:3F:81:5B:4A:DD:47:12
+```
+
+`ReadMC-v1.0.0-release.apk` dosya **SHA-256** özeti:
+```text
+FF1509F80C4BDD542C199503D00456031E37194B93A8E5BCCCEA45CBD736A1ED
+```
+
+---
+
+## Derleme ve Test Komutları
+
+```bash
+./gradlew :app:testDebugUnitTest :app:verifyMergedManifestDebug :app:verifyNoDestructiveMigration :app:verifyNoNetworkLibraries
+```
+
+Güvenlik ve sürüm süreci belgeleri için [SECURITY.md](SECURITY.md) ve [docs/RELEASE.md](docs/RELEASE.md) dosyalarına bakın.

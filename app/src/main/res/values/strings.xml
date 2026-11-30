@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ReadMC</string>
+    <string name="nav_audiobooks">Sesli Kitap</string>
+    <string name="nav_ebooks">E-Kitap</string>
+    <string name="nav_settings">Ayarlar</string>
+</resources>
