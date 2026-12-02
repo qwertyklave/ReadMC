@@ -47,6 +47,7 @@ data class PlayerUiState(
     val bookTotalDurationMs: Long = 0L,
     val isPlaying: Boolean = false,
     val playbackSpeed: Float = 1.0f,
+    val volumeBoostPercent: Int = 0,
     val sleepTimer: SleepTimerState = SleepTimerState(),
     val folderQueueBooks: List<AudiobookWithTracks> = emptyList(),
     val errorMessage: String? = null
@@ -64,6 +65,7 @@ class ReadMcPlayerController(
     private val uriManager: PersistableUriManager,
     private val coverCache: LocalCoverCache,
     private val registry: PlaybackMediaRegistry,
+    private val volumeBoostProcessor: SafeVolumeBoostAudioProcessor,
     val sleepTimerManager: SleepTimerManager
 ) {
     private val _uiState = MutableStateFlow(PlayerUiState())
@@ -77,6 +79,12 @@ class ReadMcPlayerController(
         scope.launch {
             sleepTimerManager.state.collect { sleep ->
                 _uiState.update { it.copy(sleepTimer = sleep) }
+            }
+        }
+        scope.launch {
+            preferencesRepository.preferencesFlow.collect { prefs ->
+                volumeBoostProcessor.setBoostPercent(prefs.volumeBoostPercent)
+                _uiState.update { it.copy(volumeBoostPercent = prefs.volumeBoostPercent) }
             }
         }
     }
@@ -145,6 +153,7 @@ class ReadMcPlayerController(
         }
 
         val prefs = preferencesRepository.getSnapshot()
+        volumeBoostProcessor.setBoostPercent(prefs.volumeBoostPercent)
         val desiredTrackIdx = (overrideTrackIndex ?: targetBookWithTracks.book.currentTrackIndex)
             .coerceIn(0, targetTracks.lastIndex)
         val rawSavedPos = (overridePositionMs ?: targetBookWithTracks.book.currentPositionMs).coerceAtLeast(0L)
@@ -297,11 +306,8 @@ class ReadMcPlayerController(
                 ctrl.pause()
                 flushCurrentPositionNow()
             } else {
-                val prefs = withContext(Dispatchers.IO) { preferencesRepository.getSnapshot() }
-                val pos = ctrl.currentPosition
-                if (pos > 5000L && prefs.smartRewindOnResumeSeconds > 0) {
-                    ctrl.seekTo((pos - prefs.smartRewindOnResumeSeconds * 1000L).coerceAtLeast(0L))
-                }
+                // PlaybackService ForwardingPlayer handles smartRewindOnResumeSeconds uniformly
+                // across UI, notification, headphones, and car Bluetooth AVRCP resume.
                 ctrl.play()
             }
         }
@@ -383,6 +389,15 @@ class ReadMcPlayerController(
         scope.launch(Dispatchers.Main) {
             mediaController?.setPlaybackSpeed(clamped)
             _uiState.update { it.copy(playbackSpeed = clamped) }
+        }
+    }
+
+    fun setVolumeBoostPercent(percent: Int) {
+        val snapped = SafeVolumeBoostAudioProcessor.snapBoostPercent(percent)
+        volumeBoostProcessor.setBoostPercent(snapped)
+        _uiState.update { it.copy(volumeBoostPercent = snapped) }
+        scope.launch(Dispatchers.IO) {
+            preferencesRepository.setVolumeBoostPercent(snapped)
         }
     }
 

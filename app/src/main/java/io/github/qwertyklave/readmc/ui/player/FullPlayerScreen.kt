@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -64,6 +66,7 @@ import java.util.Locale
 private enum class ActivePlayerSheet {
     NONE,
     SPEED,
+    VOLUME_BOOST,
     SLEEP,
     QUEUE,
     BOOKMARKS
@@ -154,13 +157,14 @@ fun FullPlayerScreen(
             coverCacheKey = state.activeCoverKey,
             contentDescription = state.activeBookTitle,
             modifier = Modifier
-                .fillMaxWidth(0.72f)
+                .widthIn(max = 264.dp)
+                .fillMaxWidth(0.68f)
                 .aspectRatio(1f),
             shape = NocturneShapes.Card,
             iconSize = 72.dp
         )
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Text(
             text = state.activeBookTitle.ifEmpty { "Kitap seçilmedi" },
@@ -303,25 +307,46 @@ fun FullPlayerScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Bottom Utility Pills -> D7 sheets
+        // Bottom Utility Pills -> D7 sheets (Row 1: Speed + Safe Volume Booster side by side; Row 2: Sleep, Queue, Bookmarks)
         val sleepLabel = when (state.sleepTimer.mode) {
             SleepTimerMode.OFF -> "Uyku"
             SleepTimerMode.END_OF_BOOK -> "Kitap sonu"
             SleepTimerMode.COUNTDOWN -> TimeFormatters.formatClock(state.sleepTimer.remainingSeconds * 1000L)
         }
+        val boostLabel = if (state.volumeBoostPercent > 0) {
+            "Ses +%${state.volumeBoostPercent}"
+        } else {
+            "Ses Güçlendir"
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PlayerUtilityPill(
                 icon = Icons.Outlined.Speed,
-                label = String.format(Locale.US, "%.2gx", state.playbackSpeed),
+                label = String.format(Locale.US, "Hız %.2gx", state.playbackSpeed),
                 active = state.playbackSpeed != 1.0f,
                 modifier = Modifier.weight(1f),
                 onClick = { activeSheet = ActivePlayerSheet.SPEED }
             )
+            PlayerUtilityPill(
+                icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                label = boostLabel,
+                active = state.volumeBoostPercent > 0,
+                modifier = Modifier.weight(1f),
+                onClick = { activeSheet = ActivePlayerSheet.VOLUME_BOOST }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             PlayerUtilityPill(
                 icon = Icons.Outlined.Bedtime,
                 label = sleepLabel,
@@ -351,6 +376,11 @@ fun FullPlayerScreen(
         ActivePlayerSheet.SPEED -> SpeedControlSheet(
             currentSpeed = state.playbackSpeed,
             onSelectSpeed = { viewModel.playerController.setPlaybackSpeed(it) },
+            onDismiss = { activeSheet = ActivePlayerSheet.NONE }
+        )
+        ActivePlayerSheet.VOLUME_BOOST -> VolumeBoostSheet(
+            currentBoostPercent = state.volumeBoostPercent,
+            onSelectBoostPercent = { viewModel.playerController.setVolumeBoostPercent(it) },
             onDismiss = { activeSheet = ActivePlayerSheet.NONE }
         )
         ActivePlayerSheet.SLEEP -> SleepTimerSheet(

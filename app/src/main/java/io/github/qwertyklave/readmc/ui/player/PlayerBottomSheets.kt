@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
@@ -57,6 +58,7 @@ import io.github.qwertyklave.readmc.core.designsystem.NocturneShapes
 import io.github.qwertyklave.readmc.core.designsystem.NocturneTextStyles
 import io.github.qwertyklave.readmc.data.db.entity.AudiobookBookmarkEntity
 import io.github.qwertyklave.readmc.player.PlayerUiState
+import io.github.qwertyklave.readmc.player.SafeVolumeBoostAudioProcessor
 import io.github.qwertyklave.readmc.player.SleepTimerMode
 import io.github.qwertyklave.readmc.player.SleepTimerState
 import io.github.qwertyklave.readmc.ui.components.TimeFormatters
@@ -78,6 +80,7 @@ fun SpeedControlSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = NocturneColors.Surface,
         contentColor = NocturneColors.TextPrimary,
         scrimColor = NocturneColors.ModalScrim
@@ -141,6 +144,95 @@ fun SpeedControlSheet(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
+fun VolumeBoostSheet(
+    currentBoostPercent: Int,
+    onSelectBoostPercent: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val steps = SafeVolumeBoostAudioProcessor.ALLOWED_STEPS
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = NocturneColors.Surface,
+        contentColor = NocturneColors.TextPrimary,
+        scrimColor = NocturneColors.ModalScrim
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Ses Güçlendirici", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    text = if (currentBoostPercent > 0) "+%$currentBoostPercent" else "Kapalı",
+                    style = NocturneTextStyles.CounterTabular,
+                    color = NocturneColors.SecondaryAccent
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Kısık kayıtları kulaklığa zarar vermeden ve cızırtı oluşturmadan güvenli sınırlayıcı ile güçlendirir.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NocturneColors.TextSecondary
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Slider(
+                value = currentBoostPercent.coerceIn(0, 50).toFloat(),
+                onValueChange = { raw ->
+                    onSelectBoostPercent(SafeVolumeBoostAudioProcessor.snapBoostPercent(raw.toInt()))
+                },
+                valueRange = 0f..50f,
+                steps = 4,
+                colors = SliderDefaults.colors(
+                    thumbColor = NocturneColors.SecondaryAccent,
+                    activeTrackColor = NocturneColors.PrimaryAccent,
+                    inactiveTrackColor = NocturneColors.SeekTrackInactive
+                )
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                steps.forEach { step ->
+                    val selected = currentBoostPercent == step
+                    val label = if (step == 0) "Kapalı (%0)" else "+%$step"
+                    Row(
+                        modifier = Modifier
+                            .clip(NocturneShapes.Pill)
+                            .background(if (selected) NocturneColors.PrimaryAccent else NocturneColors.SurfaceContainerHigh)
+                            .border(
+                                1.dp,
+                                if (selected) NocturneColors.SecondaryAccent else NocturneColors.DividerSubtle,
+                                NocturneShapes.Pill
+                            )
+                            .clickable { onSelectBoostPercent(step) }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (selected) {
+                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = label,
+                            style = NocturneTextStyles.CounterTabular,
+                            color = NocturneColors.TextPrimary
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
 fun SleepTimerSheet(
     sleepState: SleepTimerState,
     onSelectMinutes: (Int) -> Unit,
@@ -154,6 +246,7 @@ fun SleepTimerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = NocturneColors.Surface,
         contentColor = NocturneColors.TextPrimary,
         scrimColor = NocturneColors.ModalScrim
@@ -254,6 +347,7 @@ fun FolderQueueAndTracksSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = NocturneColors.Surface,
         contentColor = NocturneColors.TextPrimary,
         scrimColor = NocturneColors.ModalScrim
@@ -368,6 +462,7 @@ fun BookmarksSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = NocturneColors.Surface,
         contentColor = NocturneColors.TextPrimary,
         scrimColor = NocturneColors.ModalScrim

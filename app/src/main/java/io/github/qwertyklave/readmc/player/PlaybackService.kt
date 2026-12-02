@@ -1,15 +1,21 @@
 package io.github.qwertyklave.readmc.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -36,21 +42,24 @@ import kotlinx.coroutines.withContext
 /**
  * Foreground Media3 playback service for ReadMC audiobooks.
  * - Independent from Activity lifecycle (continues when screen locks or app backgrounds).
- * - Respects `continueOnTaskRemoved` preference when swiped from Recents.
+ * - Uses [ReadMcAudioFocusController] for smooth notification ducking (no abrupt cut-out)
+ *   and reliable phone-call / other-app / car-AVRCP pause + smart-rewind resume.
+ * - Routes decoded PCM through [SafeVolumeBoostAudioProcessor] (+0%..+50% with soft limiter).
  * - Enforces controller access policy via [PlaybackSecurityPolicy].
- * - Saves playback position on ~1s controlled IO checkpoints and immediately on state transitions.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
+    private var audioFocusController: ReadMcAudioFocusController? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var checkpointJob: Job? = null
 
     private var lastSavedBookId: Long = -1L
     private var lastSavedTrackIndex: Int = -1
     private var lastSavedPositionMs: Long = -1L
+    private var wasPausedOnCurrentItem: Boolean = false
 
     private val appContainer
         get() = (application as ReadMcApplication).container
@@ -58,19 +67,121 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
+        // Initialize booster with user's persisted setting immediately
+        val initialPrefs = runBlocking(Dispatchers.IO) {
+            appContainer.userPreferencesRepository.getSnapshot()
+        }
+        appContainer.volumeBoostProcessor.setBoostPercent(initialPrefs.volumeBoostPercent)
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(appContainer.volumeBoostProcessor))
+                    .build()
+            }
+        }
+
+        // CONTENT_TYPE_MUSIC + handleAudioFocus=false delegates focus to ReadMcAudioFocusController
+        // so notifications gently duck instead of cutting audio to zero.
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val player = ExoPlayer.Builder(this)
-            .setAudioAttributes(audioAttributes, true) // handleAudioFocus = true
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setAudioAttributes(audioAttributes, false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
 
         player.addListener(playerListener)
         exoPlayer = player
+
+        val focusCtrl = ReadMcAudioFocusController(
+            context = this,
+            scope = serviceScope,
+            isPlayerPlaying = { player.playWhenReady && player.playbackState != Player.STATE_ENDED },
+            getVolume = { player.volume },
+            setVolume = { vol -> player.volume = vol },
+            onPauseForInterruption = {
+                if (player.currentMediaItem != null) {
+                    wasPausedOnCurrentItem = true
+                }
+                player.pause()
+                flushPositionAsync(force = true)
+            },
+            onResumeAfterInterruption = {
+                applySmartRewindIfEligible(player)
+                player.play()
+            }
+        )
+        audioFocusController = focusCtrl
+
+        val sessionPlayer = object : ForwardingPlayer(player) {
+            override fun play() {
+                if (focusCtrl.requestPlayAllowed()) {
+                    applySmartRewindIfEligible(player)
+                    super.play()
+                }
+            }
+
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                if (playWhenReady) {
+                    if (focusCtrl.requestPlayAllowed()) {
+                        applySmartRewindIfEligible(player)
+                        super.setPlayWhenReady(true)
+                    }
+                } else {
+                    if (player.currentMediaItem != null) {
+                        wasPausedOnCurrentItem = true
+                    }
+                    focusCtrl.notifyExplicitPauseOrStop()
+                    super.setPlayWhenReady(false)
+                    flushPositionAsync(force = true)
+                }
+            }
+
+            override fun pause() {
+                if (player.currentMediaItem != null) {
+                    wasPausedOnCurrentItem = true
+                }
+                focusCtrl.notifyExplicitPauseOrStop()
+                super.pause()
+                flushPositionAsync(force = true)
+            }
+
+            override fun stop() {
+                wasPausedOnCurrentItem = false
+                focusCtrl.notifyExplicitPauseOrStop()
+                super.stop()
+                flushPositionAsync(force = true)
+            }
+
+            override fun setMediaItems(
+                mediaItems: MutableList<MediaItem>,
+                startIndex: Int,
+                startPositionMs: Long
+            ) {
+                wasPausedOnCurrentItem = false
+                super.setMediaItems(mediaItems, startIndex, startPositionMs)
+            }
+
+            override fun seekTo(positionMs: Long) {
+                wasPausedOnCurrentItem = false
+                super.seekTo(positionMs)
+            }
+
+            override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+                wasPausedOnCurrentItem = false
+                super.seekTo(mediaItemIndex, positionMs)
+            }
+        }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -92,7 +203,7 @@ class PlaybackService : MediaSessionService() {
             .setSessionCommand(SessionCommand(ACTION_FORWARD, Bundle.EMPTY))
             .build()
 
-        val session = MediaSession.Builder(this, player)
+        val session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivityPi)
             .setCustomLayout(ImmutableList.of(customRewindBtn, customForwardBtn))
             .setCallback(sessionCallback)
@@ -107,6 +218,19 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    private fun applySmartRewindIfEligible(player: ExoPlayer) {
+        if (!wasPausedOnCurrentItem) return
+        wasPausedOnCurrentItem = false
+        val pos = player.currentPosition
+        if (pos <= 4000L) return
+        val smartRewindSecs = runBlocking(Dispatchers.IO) {
+            appContainer.userPreferencesRepository.getSnapshot().smartRewindOnResumeSeconds
+        }
+        if (smartRewindSecs > 0) {
+            player.seekTo((pos - smartRewindSecs * 1000L).coerceAtLeast(0L))
+        }
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
@@ -118,6 +242,7 @@ class PlaybackService : MediaSessionService() {
         val player = exoPlayer
         if (player == null || !continueInBg || !player.playWhenReady) {
             flushPositionBlocking()
+            audioFocusController?.notifyExplicitPauseOrStop()
             player?.pause()
             player?.stop()
             stopSelf()
@@ -130,11 +255,12 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         checkpointJob?.cancel()
         flushPositionBlocking()
-        mediaSession?.run {
-            player.removeListener(playerListener)
-            player.release()
-            release()
-        }
+        audioFocusController?.release()
+        audioFocusController = null
+        val rawPlayer = exoPlayer
+        mediaSession?.release()
+        rawPlayer?.removeListener(playerListener)
+        rawPlayer?.release()
         mediaSession = null
         exoPlayer = null
         serviceScope.cancel()
@@ -202,7 +328,17 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
+                // Headphones unplugged or Bluetooth disconnected -> pause & release focus cleanly
+                wasPausedOnCurrentItem = true
+                audioFocusController?.notifyExplicitPauseOrStop()
+                flushPositionAsync(force = true)
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            wasPausedOnCurrentItem = false
             flushPositionAsync(force = true)
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 val previousIndex = (exoPlayer?.currentMediaItemIndex ?: 0) - 1
@@ -224,12 +360,15 @@ class PlaybackService : MediaSessionService() {
                         )
                     }
                     if (appContainer.sleepTimerManager.onBookFinished()) {
+                        audioFocusController?.notifyExplicitPauseOrStop()
                         return
                     }
                     val autoNext = runBlocking(Dispatchers.IO) {
                         appContainer.userPreferencesRepository.getSnapshot().autoPlayNextBook
                     }
                     if (!autoNext) {
+                        wasPausedOnCurrentItem = true
+                        audioFocusController?.notifyExplicitPauseOrStop()
                         exoPlayer?.pause()
                     }
                 }
@@ -251,6 +390,8 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
                 checkpointJob?.cancel()
+                wasPausedOnCurrentItem = false
+                audioFocusController?.notifyExplicitPauseOrStop()
                 val currentItem = exoPlayer?.currentMediaItem
                 val target = appContainer.playbackMediaRegistry.resolve(currentItem?.mediaId)
                 if (target != null) {
@@ -271,6 +412,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlayerError(error: PlaybackException) {
             checkpointJob?.cancel()
+            audioFocusController?.notifyExplicitPauseOrStop()
             flushPositionAsync(force = true)
         }
     }

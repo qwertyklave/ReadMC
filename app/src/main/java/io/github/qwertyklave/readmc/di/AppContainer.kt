@@ -13,6 +13,7 @@ import io.github.qwertyklave.readmc.data.repository.AudiobookRepository
 import io.github.qwertyklave.readmc.data.repository.EbookRepository
 import io.github.qwertyklave.readmc.player.PlaybackMediaRegistry
 import io.github.qwertyklave.readmc.player.ReadMcPlayerController
+import io.github.qwertyklave.readmc.player.SafeVolumeBoostAudioProcessor
 import io.github.qwertyklave.readmc.player.SleepTimerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,7 @@ class AppContainer(context: Context) {
     )
 
     val playbackMediaRegistry = PlaybackMediaRegistry()
+    val volumeBoostProcessor = SafeVolumeBoostAudioProcessor()
     lateinit var playerController: ReadMcPlayerController
         private set
 
@@ -79,6 +81,7 @@ class AppContainer(context: Context) {
             uriManager = uriManager,
             coverCache = coverCache,
             registry = playbackMediaRegistry,
+            volumeBoostProcessor = volumeBoostProcessor,
             sleepTimerManager = sleepTimerManager
         )
         appScope.launch {

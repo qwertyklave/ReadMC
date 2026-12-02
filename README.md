@@ -27,7 +27,7 @@ Tamamen çevrimdışı çalışan, gizlilik ve veri kalıcılığı odaklı mode
 ReadMC Google Play'de değil, doğrudan **GitHub Releases** üzerinden imzalı APK olarak dağıtılır:
 
 1. Her zaman **en güncel sürümü** indirmek için **[Son Sürüm (Latest Release)](https://github.com/qwertyklave/ReadMC/releases/latest)** sayfasına tıklayın (eski sürümler de sürüm geçmişi olarak [Releases](https://github.com/qwertyklave/ReadMC/releases) altında durur).
-2. **Assets** altındaki **`ReadMC-v1.0.2-release.apk`** (veya en yeni sürüm APK) dosyasına dokunup telefonunuza indirin.
+2. **Assets** altındaki **`ReadMC-v1.0.3-release.apk`** (veya en yeni sürüm APK) dosyasına dokunup telefonunuza indirin.
 3. İndirilen `.apk` dosyasına dokunun. Android ilk kez GitHub/tarayıcı üzerinden kurulum yaparken *"Bu kaynaktan bilinmeyen uygulamalara izin ver"* uyarısı gösterirse izin verip **Yükle**'ye basın.
 4. *(İsteğe bağlı)* Yeni bir sürüm çıktığında eski uygulamayı **silmeden** doğrudan yeni APK'yı üstüne kurun — tüm klasörleriniz, sıralamalarınız ve kaldığınız yerler korunur.
 
@@ -46,8 +46,8 @@ Uygulama Google Play dışından (GitHub Releases üzerinden) indirildiği için
 - **Klasör → Kitap → Ses Parçaları Hiyerarşisi:** Bütün sesli kitaplar mantıksal klasörler altında düzenlenir. Her klasör kendi kitap sırasını ve kaldığı oynatma konumunu diğer klasörlerden tamamen bağımsız olarak saklar.
 - **Çok Parçalı Kitaplar:** SAF üzerinden seçilen birden fazla ses dosyası ayrı kitaplar olarak veya tek bir kitabın sıralı parçaları halinde birleştirilerek eklenebilir (`MP3, M4A, M4B, AAC, WAV, FLAC, OGG, OPUS`).
 - **Canlı Sıralama:** Klasör içi kitap sırası sürükle-bırak ile değiştirilir, Room'da kalıcı tutulur ve çalma sırasında Media3 listesi pozisyon bozulmadan güncellenir.
-- **Akıllı Pozisyon Kaydı:** Oynatma sırasında ~1 saniyelik kontrollü IO checkpoint + duraklatma, sarma, parça/kitap değişimi, arka plan, ses odağı kaybı ve servis kapanışında anlık veritabanı kaydı.
-- **Oynatma Kontrolleri:** `0.5x–3.0x` hız ayarı, `10/15/30 sn` geri/ileri sarma, `5/10/15/30/45/60 dk` ve `Kitap bitince` uyku zamanlayıcısı, yer imleri, kilit ekranı ve bildirim kontrolleri.
+- **Akıllı Pozisyon Kaydı & Kesintisiz Odak Yönetimi:** Bildirim geldiğinde sesi kesmeden yumuşakça kısar (smooth ducking) ve bildirim bitince kademeli artırır; telefon çağrısı, başka medya uygulaması veya araç Bluetooth (AVRCP) duraklatmalarında anında durur ve geri döndüğünde akıllı geri sarma ile kaldığınız cümleden devam eder.
+- **Oynatma Kontrolleri & Güvenli Ses Güçlendirici:** `0.5x–3.0x` hız ayarı, kulaklık dostu soft-limiter korumalı `%10–%50` ses güçlendirici, `10/15/30 sn` geri/ileri sarma, `5/10/15/30/45/60 dk` ve `Kitap bitince` uyku zamanlayıcısı, yer imleri, kilit ekranı ve bildirim kontrolleri.
 
 ### E-Kitap Okuyucu
 - **Desteklenen Formatlar:** `EPUB`, `PDF` (platform `PdfRenderer`), `TXT`.
@@ -101,16 +101,16 @@ Ek olarak, `androidx.core` tarafından Android 8–12 (API 26–32) cihazlarda u
 
 ## Kurulum ve APK Doğrulama
 
-[GitHub Releases](https://github.com/qwertyklave/ReadMC/releases) sayfasından `ReadMC-v1.0.2-release.apk` dosyasını indirip kurmadan önce izinlerini, dosya bütünlüğünü ve imzasını doğrulayabilirsiniz:
+[GitHub Releases](https://github.com/qwertyklave/ReadMC/releases) sayfasından `ReadMC-v1.0.3-release.apk` dosyasını indirip kurmadan önce izinlerini, dosya bütünlüğünü ve imzasını doğrulayabilirsiniz:
 
 ### İzin Kontrolü
 ```bash
-aapt2 dump permissions ReadMC-v1.0.2-release.apk
+aapt2 dump permissions ReadMC-v1.0.3-release.apk
 ```
 
 ### İmza Doğrulama
 ```bash
-apksigner verify --verbose --print-certs ReadMC-v1.0.2-release.apk
+apksigner verify --verbose --print-certs ReadMC-v1.0.3-release.apk
 ```
 
 Resmî ReadMC release imzası **SHA-256** sertifika parmak izi:
@@ -118,9 +118,9 @@ Resmî ReadMC release imzası **SHA-256** sertifika parmak izi:
 C0:99:FB:53:C7:25:41:00:D0:98:88:A9:E9:91:A0:33:7E:2E:52:DE:79:8D:8C:DB:E4:3F:81:5B:4A:DD:47:12
 ```
 
-`ReadMC-v1.0.2-release.apk` dosya **SHA-256** özeti:
+`ReadMC-v1.0.3-release.apk` dosya **SHA-256** özeti:
 ```text
-222431A058565D6F40101DC7EBE8F722AE06D049EEF6B6E8AD5CFDF3645D9E91
+80E6E2A57CA106D07EB8C5E51CDF38285CAD6947B95227F813281D9463217A16
 ```
 
 ---

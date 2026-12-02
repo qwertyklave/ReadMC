@@ -53,6 +53,7 @@ data class UserPreferences(
     val rewindSeconds: Int = 15,
     val forwardSeconds: Int = 30,
     val defaultPlaybackSpeed: Float = 1.0f,
+    val volumeBoostPercent: Int = 0,
     val autoPlayNextBook: Boolean = true,
     val smartRewindOnResumeSeconds: Int = 3,
     val continueOnTaskRemoved: Boolean = false,
@@ -83,6 +84,7 @@ class UserPreferencesRepository(private val context: Context) {
         val REWIND_SECONDS = intPreferencesKey("rewind_seconds")
         val FORWARD_SECONDS = intPreferencesKey("forward_seconds")
         val DEFAULT_SPEED = floatPreferencesKey("default_playback_speed")
+        val VOLUME_BOOST_PERCENT = intPreferencesKey("volume_boost_percent")
         val AUTO_PLAY_NEXT_BOOK = booleanPreferencesKey("auto_play_next_book")
         val SMART_REWIND_SECONDS = intPreferencesKey("smart_rewind_seconds")
         val CONTINUE_ON_TASK_REMOVED = booleanPreferencesKey("continue_on_task_removed")
@@ -128,6 +130,11 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setDefaultSpeed(speed: Float) {
         context.readMcDataStore.edit { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.5f, 3.0f) }
+    }
+
+    suspend fun setVolumeBoostPercent(percent: Int) {
+        val snapped = ((percent.coerceIn(0, 50) + 5) / 10) * 10
+        context.readMcDataStore.edit { it[Keys.VOLUME_BOOST_PERCENT] = snapped }
     }
 
     suspend fun setAutoPlayNextBook(enabled: Boolean) {
@@ -191,6 +198,7 @@ class UserPreferencesRepository(private val context: Context) {
             mutable[Keys.REWIND_SECONDS] = prefs.rewindSeconds.coerceIn(5, 60)
             mutable[Keys.FORWARD_SECONDS] = prefs.forwardSeconds.coerceIn(5, 60)
             mutable[Keys.DEFAULT_SPEED] = prefs.defaultPlaybackSpeed.coerceIn(0.5f, 3.0f)
+            mutable[Keys.VOLUME_BOOST_PERCENT] = ((prefs.volumeBoostPercent.coerceIn(0, 50) + 5) / 10) * 10
             mutable[Keys.AUTO_PLAY_NEXT_BOOK] = prefs.autoPlayNextBook
             mutable[Keys.SMART_REWIND_SECONDS] = prefs.smartRewindOnResumeSeconds.coerceIn(0, 15)
             mutable[Keys.CONTINUE_ON_TASK_REMOVED] = prefs.continueOnTaskRemoved
@@ -211,6 +219,7 @@ class UserPreferencesRepository(private val context: Context) {
             rewindSeconds = prefs[Keys.REWIND_SECONDS] ?: 15,
             forwardSeconds = prefs[Keys.FORWARD_SECONDS] ?: 30,
             defaultPlaybackSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
+            volumeBoostPercent = (((prefs[Keys.VOLUME_BOOST_PERCENT] ?: 0).coerceIn(0, 50) + 5) / 10) * 10,
             autoPlayNextBook = prefs[Keys.AUTO_PLAY_NEXT_BOOK] ?: true,
             smartRewindOnResumeSeconds = prefs[Keys.SMART_REWIND_SECONDS] ?: 3,
             continueOnTaskRemoved = prefs[Keys.CONTINUE_ON_TASK_REMOVED] ?: false,
